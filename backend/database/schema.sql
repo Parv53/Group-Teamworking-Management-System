@@ -1,0 +1,1 @@
+-- TODO: CREATE TABLE statements (profiles, assignments, members, submodules, messages, tasks, submission_requirements, files). Run this in the Supabase SQL editor.
