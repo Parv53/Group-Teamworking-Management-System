@@ -1,10 +1,18 @@
 import { Router } from 'express'
-// import { requireAuth } from '../middleware/auth.js'
-// import * as controller from '../controllers/assignments.controller.js'
+import { requireAuth } from '../middleware/auth.js'
+import * as controller from '../controllers/assignments.controller.js'
 
 const router = Router()
 
-// TODO: define create assignment, invite members, list members (/api/assignments)
-// Example: router.get('/', requireAuth, controller.getAll)
+router.use(requireAuth)
+
+router.get('/subjects', controller.listSubjects)
+router.post('/subjects', controller.createSubject)
+
+router.get('/', controller.listAssignments)
+router.post('/', controller.createAssignment)
+router.get('/:id', controller.getAssignment)
+router.patch('/:id', controller.updateAssignment)
+router.post('/:id/members', controller.inviteMember)
 
 export default router

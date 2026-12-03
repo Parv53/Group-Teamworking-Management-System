@@ -1,1 +1,37 @@
-// TODO: controller for subchats inside an assignment + their messages (/api/submodules). Handle req/res here, call the service for logic.
+import * as service from '../services/submodules.service.js'
+
+export async function list(req, res, next) {
+  try {
+    const submodules = await service.listByAssignment(req.params.assignmentId)
+    res.json({ submodules })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function create(req, res, next) {
+  try {
+    const submodule = await service.createSubmodule(req.user, req.body)
+    res.status(201).json({ submodule })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function listMessages(req, res, next) {
+  try {
+    const result = await service.listMessages(req.params.submoduleId)
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function postMessage(req, res, next) {
+  try {
+    const message = await service.postMessage(req.user, req.params.submoduleId, req.body)
+    res.status(201).json({ message })
+  } catch (err) {
+    next(err)
+  }
+}
