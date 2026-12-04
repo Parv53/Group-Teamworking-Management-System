@@ -1,13 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '@/shared/api.js'
+import { CloseIcon, FolderIcon } from '@/shared/Icons.jsx'
 
 const STATUS_ORDER = ['To do', 'In progress', 'Done']
 
 export default function TaskBoard({ assignmentId, tasks, members, onTasksChange }) {
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [title, setTitle] = useState('')
-  const [assignee, setAssignee] = useState(members[0]?.name || 'Alex Morgan')
+  const [assignee, setAssignee] = useState(members[0]?.name || 'Unassigned')
   const [dueDate, setDueDate] = useState('')
   const [creating, setCreating] = useState(false)
+
+  useEffect(() => {
+    if (members.length > 0 && !members.some((m) => m.name === assignee)) {
+      setAssignee(members[0].name)
+    }
+  }, [members, assignee])
 
   const handleAdd = async (e) => {
     e.preventDefault()
@@ -27,6 +35,7 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
       onTasksChange([...tasks, task])
       setTitle('')
       setDueDate('')
+      setIsAddModalOpen(false)
     } catch (err) {
       console.error(err)
     } finally {
@@ -71,40 +80,22 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
 
   return (
     <div className="panel-card">
-      <form className="inline-add-form" onSubmit={handleAdd}>
-        <input
-          className="field-input"
-          style={{ flex: '2 1 220px' }}
-          placeholder="Add a task (e.g. Write BCNF proofs)..."
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <select
-          className="field-select"
-          style={{ flex: '1 1 140px' }}
-          value={assignee}
-          onChange={(e) => setAssignee(e.target.value)}
+      <div className="panel-head">
+        <div>
+          <h3>Tasks &amp; Progress</h3>
+          <p>Break this assignment into milestones and track completion.</p>
+        </div>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => setIsAddModalOpen(true)}
         >
-          {(members.length > 0 ? members : [{ id: 'default', name: 'Alex Morgan' }]).map((m) => (
-            <option key={m.id} value={m.name}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          className="field-input"
-          style={{ flex: '0 1 150px' }}
-          value={dueDate}
-          onChange={(e) => setDueDate(e.target.value)}
-        />
-        <button type="submit" className="primary-button" disabled={creating}>
-          {creating ? 'Adding...' : '+ Add task'}
+          + Add task
         </button>
-      </form>
+      </div>
 
       {tasks.length === 0 ? (
-        <div className="empty-state">No tasks yet. Break this assignment into small milestones above.</div>
+        <div className="empty-state">No tasks yet. Click + Add task to create your first milestone.</div>
       ) : (
         <div style={{ display: 'grid', gap: 10 }}>
           {tasks.map((task) => {
@@ -155,6 +146,66 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
               </div>
             )
           })}
+        </div>
+      )}
+
+      {isAddModalOpen && (
+        <div className="modal-backdrop" onMouseDown={() => setIsAddModalOpen(false)}>
+          <form className="modal" onSubmit={handleAdd} onMouseDown={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="close-button"
+              onClick={() => setIsAddModalOpen(false)}
+              aria-label="Close"
+            >
+              <CloseIcon />
+            </button>
+            <span className="modal-icon teal">
+              <FolderIcon />
+            </span>
+            <h2>Add task</h2>
+            <p>Create a milestone and assign it to a team member.</p>
+            <label>
+              Task title
+              <input
+                autoFocus
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Write BCNF proofs"
+              />
+            </label>
+            <label>
+              Assignee
+              <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+                {(members.length > 0 ? members : [{ id: 'default', name: 'Unassigned' }]).map((m) => (
+                  <option key={m.id} value={m.name}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Due date <span>(optional)</span>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
+            </label>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setIsAddModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="primary-button" disabled={creating}>
+                {creating ? 'Adding...' : 'Add task'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

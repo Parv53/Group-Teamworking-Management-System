@@ -54,10 +54,28 @@ export async function updateAssignment(req, res, next) {
   }
 }
 
+export async function deleteAssignment(req, res, next) {
+  try {
+    const result = await service.deleteAssignment(req.user.id, req.params.id)
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
 export async function inviteMember(req, res, next) {
   try {
     const member = await service.inviteMember(req.user, req.params.id, req.body)
     res.status(201).json({ member })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function joinAssignment(req, res, next) {
+  try {
+    const result = await service.joinAssignment(req.user, req.params.id)
+    res.json(result)
   } catch (err) {
     next(err)
   }

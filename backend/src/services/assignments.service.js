@@ -170,14 +170,14 @@ export async function getAssignmentById(userId, assignmentId) {
   }
 }
 
-export async function createAssignment(user, { subject_id, title, description, due_date, status, role }) {
+export async function createAssignment(user, { subject_id, title, description, due_date, status }) {
   if (!title?.trim()) {
     const err = new Error('Assignment title is required')
     err.status = 400
     throw err
   }
 
-  const chosenStatus = status || 'To do'
+  const chosenStatus = status || 'In progress'
   const dueLabel = formatDueLabel(due_date, chosenStatus)
   const fullName = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student'
 
@@ -203,7 +203,7 @@ export async function createAssignment(user, { subject_id, title, description, d
       name: fullName,
       email: user.email,
       initials: toInitials(fullName),
-      role: role === 'Member' ? 'Member' : 'Leader',
+      role: 'Leader',
     })
     db.submodules.push({
       id: newId('sub'),
@@ -237,7 +237,14 @@ export async function createAssignment(user, { subject_id, title, description, d
     name: fullName,
     email: user.email,
     initials: toInitials(fullName),
-    role: role === 'Member' ? 'Member' : 'Leader',
+    role: 'Leader',
+  })
+
+  await supabase.from('submodules').insert({
+    assignment_id: data.id,
+    name: 'General Planning',
+    description: 'Kickoff discussion and task coordination',
+    created_by: user.id,
   })
 
   return getAssignmentById(user.id, data.id)
@@ -255,8 +262,10 @@ export async function updateAssignment(userId, assignmentId, updates) {
     const current = db.assignments[idx]
     const nextStatus = updates.status || current.status
     const nextDueDate = updates.due_date !== undefined ? updates.due_date : current.due_date
+    const nextSubjectId = updates.subject_id || current.subject_id
     db.assignments[idx] = {
       ...current,
+      subject_id: nextSubjectId,
       title: updates.title?.trim() || current.title,
       description: updates.description !== undefined ? updates.description : current.description,
       status: nextStatus,
@@ -268,6 +277,7 @@ export async function updateAssignment(userId, assignmentId, updates) {
   }
 
   const payload = {}
+  if (updates.subject_id !== undefined) payload.subject_id = updates.subject_id
   if (updates.title !== undefined) payload.title = updates.title
   if (updates.description !== undefined) payload.description = updates.description
   if (updates.status !== undefined) payload.status = updates.status
@@ -275,6 +285,35 @@ export async function updateAssignment(userId, assignmentId, updates) {
   const { error } = await supabase.from('assignments').update(payload).eq('id', assignmentId)
   if (error) throw error
   return getAssignmentById(userId, assignmentId)
+}
+
+export async function deleteAssignment(userId, assignmentId) {
+  if (!supabase) {
+    const db = readDb()
+    const exists = db.assignments.some((a) => a.id === assignmentId)
+    if (!exists) {
+      const err = new Error('Assignment not found')
+      err.status = 404
+      throw err
+    }
+    const subIds = new Set(
+      db.submodules.filter((s) => s.assignment_id === assignmentId).map((s) => s.id),
+    )
+    db.assignments = db.assignments.filter((a) => a.id !== assignmentId)
+    db.members = db.members.filter((m) => m.assignment_id !== assignmentId)
+    db.tasks = db.tasks.filter((t) => t.assignment_id !== assignmentId)
+    db.submission_requirements = db.submission_requirements.filter(
+      (r) => r.assignment_id !== assignmentId,
+    )
+    db.submodules = db.submodules.filter((s) => s.assignment_id !== assignmentId)
+    db.messages = db.messages.filter((m) => !subIds.has(m.submodule_id))
+    writeDb(db)
+    return { ok: true }
+  }
+
+  const { error } = await supabase.from('assignments').delete().eq('id', assignmentId)
+  if (error) throw error
+  return { ok: true }
 }
 
 export async function inviteMember(user, assignmentId, { name, email, role }) {
@@ -323,4 +362,62 @@ export async function inviteMember(user, assignmentId, { name, email, role }) {
     .single()
   if (error) throw error
   return data
+}
+
+export async function joinAssignment(user, assignmentId) {
+  const fullName = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student'
+  const userEmail = user.email?.trim().toLowerCase() || ''
+
+  if (!supabase) {
+    const db = readDb()
+    const assignment = db.assignments.find((a) => a.id === assignmentId)
+    if (!assignment) {
+      const err = new Error('Assignment not found')
+      err.status = 404
+      throw err
+    }
+    const exists = db.members.find(
+      (m) =>
+        m.assignment_id === assignmentId &&
+        (m.user_id === user.id || (userEmail && m.email?.toLowerCase() === userEmail)),
+    )
+    if (exists) {
+      if (!exists.user_id) {
+        exists.user_id = user.id
+        writeDb(db)
+      }
+      return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: true }
+    }
+    db.members.push({
+      id: newId('mem'),
+      assignment_id: assignmentId,
+      user_id: user.id,
+      name: fullName,
+      email: user.email || '',
+      initials: toInitials(fullName),
+      role: 'Member',
+    })
+    writeDb(db)
+    return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: false }
+  }
+
+  const assignment = await getAssignmentById(user.id, assignmentId)
+  const exists = (assignment.members || []).find(
+    (m) => m.user_id === user.id || (userEmail && m.email?.toLowerCase() === userEmail),
+  )
+  if (exists) {
+    return { assignment, alreadyMember: true }
+  }
+
+  const { error } = await supabase.from('members').insert({
+    assignment_id: assignmentId,
+    user_id: user.id,
+    name: fullName,
+    email: user.email || null,
+    initials: toInitials(fullName),
+    role: 'Member',
+  })
+  if (error) throw error
+
+  return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: false }
 }

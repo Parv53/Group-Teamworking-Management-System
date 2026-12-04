@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '@/shared/api.js'
+import { getTodayLocalISO } from '@/shared/dateUtils.js'
 import AppShell from '@/shared/AppShell.jsx'
 import { ArrowIcon, CloseIcon, FolderIcon, LeaderIcon, MemberIcon } from '@/shared/Icons.jsx'
 
@@ -25,9 +26,9 @@ export default function AssignmentListPage() {
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [newDueDate, setNewDueDate] = useState('')
-  const [newDescription, setNewDescription] = useState('')
-  const [newRole, setNewRole] = useState('Leader')
+  const [assignmentError, setAssignmentError] = useState('')
   const [submittingAssignment, setSubmittingAssignment] = useState(false)
+  const todayStr = getTodayLocalISO()
 
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(new Date()), 1000)
@@ -97,6 +98,11 @@ export default function AssignmentListPage() {
   const addAssignment = async (event) => {
     event.preventDefault()
     if (!newTitle.trim() || !selectedSubject || submittingAssignment) return
+    if (newDueDate && newDueDate < todayStr) {
+      setAssignmentError('Due date cannot be in the past.')
+      return
+    }
+    setAssignmentError('')
     setSubmittingAssignment(true)
     try {
       const { assignment } = await api('/assignments', {
@@ -104,10 +110,8 @@ export default function AssignmentListPage() {
         body: {
           subject_id: selectedSubject.id,
           title: newTitle.trim(),
-          description: newDescription.trim(),
           due_date: newDueDate || null,
-          role: newRole,
-          status: 'To do',
+          status: 'In progress',
         },
       })
       setAssignments((current) => [...current, assignment])
@@ -120,9 +124,9 @@ export default function AssignmentListPage() {
       )
       setNewTitle('')
       setNewDueDate('')
-      setNewDescription('')
-      setNewRole('Leader')
       setIsAssignmentModalOpen(false)
+      sessionStorage.setItem(`newly_created_room_${assignment.id}`, '1')
+      navigate(`/assignments/${assignment.id}`, { state: { newlyCreated: true } })
     } catch (err) {
       console.error(err)
     } finally {
@@ -159,7 +163,10 @@ export default function AssignmentListPage() {
                 const memberList = assignment.members || []
                 const memberCount = assignment.members_count || memberList.length || 1
                 const roleLabel = assignment.role || 'Member'
-                const statusClass = (assignment.status || 'To do').toLowerCase().replace(/\s+/g, '-')
+                const isSubmitted =
+                  assignment.status === 'Completed' || assignment.status === 'Submitted'
+                const statusLabel = isSubmitted ? 'Submitted' : 'In Progress'
+                const statusClass = isSubmitted ? 'completed' : 'in-progress'
 
                 return (
                   <button
@@ -167,8 +174,8 @@ export default function AssignmentListPage() {
                     key={assignment.id}
                     onClick={() => navigate(`/assignments/${assignment.id}`)}
                   >
-                    <div className={`check-state ${assignment.status === 'Completed' ? 'done' : ''}`}>
-                      {assignment.status === 'Completed' ? '✓' : index + 1}
+                    <div className={`check-state ${isSubmitted ? 'done' : ''}`}>
+                      {isSubmitted ? '✓' : index + 1}
                     </div>
                     <div className="assignment-info">
                       <div className="assignment-title">
@@ -196,7 +203,7 @@ export default function AssignmentListPage() {
                       ))}
                       {memberCount > 3 && <span>+{memberCount - 3}</span>}
                     </div>
-                    <span className={`status ${statusClass}`}>{assignment.status}</span>
+                    <span className={`status ${statusClass}`}>{statusLabel}</span>
                     <span className="row-arrow">
                       <ArrowIcon />
                     </span>
@@ -357,26 +364,19 @@ export default function AssignmentListPage() {
               Due date <span>(optional)</span>
               <input
                 type="date"
+                min={todayStr}
                 value={newDueDate}
-                onChange={(e) => setNewDueDate(e.target.value)}
+                onChange={(e) => {
+                  setNewDueDate(e.target.value)
+                  setAssignmentError('')
+                }}
               />
             </label>
-            <label>
-              Your role
-              <select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
-                <option value="Leader">Leader</option>
-                <option value="Member">Member</option>
-              </select>
-            </label>
-            <label>
-              Brief / requirements <span>(optional)</span>
-              <textarea
-                rows={3}
-                value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
-                placeholder="Summarize deliverables or team goals..."
-              />
-            </label>
+            {assignmentError && (
+              <div className="error-banner" style={{ marginTop: 10, marginBottom: 0 }}>
+                {assignmentError}
+              </div>
+            )}
             <div className="modal-actions">
               <button
                 type="button"

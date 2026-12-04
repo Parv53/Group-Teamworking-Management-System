@@ -13,6 +13,8 @@ router.get('/', controller.listAssignments)
 router.post('/', controller.createAssignment)
 router.get('/:id', controller.getAssignment)
 router.patch('/:id', controller.updateAssignment)
+router.delete('/:id', controller.deleteAssignment)
 router.post('/:id/members', controller.inviteMember)
+router.post('/:id/join', controller.joinAssignment)
 
 export default router

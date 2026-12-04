@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/shared/AuthContext.jsx'
 import AuthShell from './AuthShell.jsx'
 import OtpVerificationForm from './OtpVerificationForm.jsx'
@@ -13,6 +13,10 @@ export default function LoginPage() {
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState('')
   const { login, resendOtp } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const redirectTo = location.state?.from?.pathname
+    ? `${location.state.from.pathname}${location.state.from.search || ''}`
+    : '/assignments'
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -20,7 +24,7 @@ export default function LoginPage() {
     setLoading(true)
     try {
       await login({ email, password })
-      navigate('/assignments', { replace: true })
+      navigate(redirectTo, { replace: true })
     } catch (err) {
       if (err.code === 'EMAIL_NOT_CONFIRMED') {
         const targetEmail = err.email || email.trim().toLowerCase()
@@ -43,7 +47,7 @@ export default function LoginPage() {
         <OtpVerificationForm
           email={pendingVerifyEmail}
           initialNotice="Your account is not verified yet. We sent a fresh 6-digit code to your email."
-          onVerified={() => navigate('/assignments', { replace: true })}
+          onVerified={() => navigate(redirectTo, { replace: true })}
           onBack={() => setPendingVerifyEmail('')}
           backLabel="Back to sign in"
         />

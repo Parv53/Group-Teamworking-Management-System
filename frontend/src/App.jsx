@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/shared/AuthContext.jsx'
 import ProtectedRoute from '@/shared/ProtectedRoute.jsx'
 import LoginPage from '@/features/auth/LoginPage.jsx'
@@ -8,6 +8,7 @@ import ResetPasswordPage from '@/features/auth/ResetPasswordPage.jsx'
 import AssignmentListPage from '@/features/assignments/AssignmentListPage.jsx'
 import CreateAssignmentPage from '@/features/assignments/CreateAssignmentPage.jsx'
 import AssignmentRoomPage from '@/features/assignments/AssignmentRoomPage.jsx'
+import JoinAssignmentPage from '@/features/assignments/JoinAssignmentPage.jsx'
 import SubmoduleChatPage from '@/features/submodules/SubmoduleChatPage.jsx'
 import NotificationsPage from '@/features/notifications/NotificationsPage.jsx'
 import ProfilePage from '@/features/profile/ProfilePage.jsx'
@@ -20,8 +21,14 @@ function RootRedirect() {
 
 function GuestOnlyRoute({ children }) {
   const { isAuthenticated, loading } = useAuth()
+  const location = useLocation()
   if (loading) return null
-  if (isAuthenticated) return <Navigate to="/assignments" replace />
+  if (isAuthenticated) {
+    const target = location.state?.from?.pathname
+      ? `${location.state.from.pathname}${location.state.from.search || ''}`
+      : '/assignments'
+    return <Navigate to={target} replace />
+  }
   return children
 }
 
@@ -68,6 +75,14 @@ export default function App() {
           element={
             <ProtectedRoute>
               <CreateAssignmentPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/assignments/join/:assignmentId"
+          element={
+            <ProtectedRoute>
+              <JoinAssignmentPage />
             </ProtectedRoute>
           }
         />

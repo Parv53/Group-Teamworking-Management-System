@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '@/shared/api.js'
+import { getTodayLocalISO } from '@/shared/dateUtils.js'
 import AppShell from '@/shared/AppShell.jsx'
 
 export default function CreateAssignmentPage() {
@@ -8,10 +9,10 @@ export default function CreateAssignmentPage() {
   const [subjectId, setSubjectId] = useState('')
   const [title, setTitle] = useState('')
   const [dueDate, setDueDate] = useState('')
-  const [description, setDescription] = useState('')
-  const [role, setRole] = useState('Leader')
+  const [dateError, setDateError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const navigate = useNavigate()
+  const todayStr = getTodayLocalISO()
 
   useEffect(() => {
     api('/assignments/subjects')
@@ -26,13 +27,19 @@ export default function CreateAssignmentPage() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!title.trim() || submitting) return
+    if (dueDate && dueDate < todayStr) {
+      setDateError('Due date cannot be in the past.')
+      return
+    }
+    setDateError('')
     setSubmitting(true)
     try {
       const { assignment } = await api('/assignments', {
         method: 'POST',
-        body: { subject_id: subjectId, title, due_date: dueDate || null, description, role },
+        body: { subject_id: subjectId, title: title.trim(), due_date: dueDate || null, status: 'In progress' },
       })
-      navigate(`/assignments/${assignment.id}`)
+      sessionStorage.setItem(`newly_created_room_${assignment.id}`, '1')
+      navigate(`/assignments/${assignment.id}`, { state: { newlyCreated: true } })
     } catch (err) {
       console.error(err)
     } finally {
@@ -48,28 +55,19 @@ export default function CreateAssignmentPage() {
         </button>
         <div className="eyebrow">New group room</div>
         <h1>Create assignment</h1>
-        <p>Set up a workspace with tasks, submodule chats, and submission checklists.</p>
+        <p>Set up a workspace with chatrooms, tasks, team members, and submission checklists.</p>
 
         <form className="profile-form-card" onSubmit={handleSubmit}>
-          <div className="form-grid">
-            <label className="field-label">
-              Subject
-              <select className="field-select" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} — {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field-label">
-              Your role
-              <select className="field-select" value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="Leader">Leader</option>
-                <option value="Member">Member</option>
-              </select>
-            </label>
-          </div>
+          <label className="field-label">
+            Subject
+            <select className="field-select" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.code} — {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
 
           <label className="field-label" style={{ marginTop: 14 }}>
             Assignment title
@@ -86,21 +84,16 @@ export default function CreateAssignmentPage() {
             Due date <span>(optional)</span>
             <input
               type="date"
+              min={todayStr}
               className="field-input"
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={(e) => {
+                setDueDate(e.target.value)
+                setDateError('')
+              }}
             />
           </label>
-
-          <label className="field-label" style={{ marginTop: 14 }}>
-            Description <span>(optional)</span>
-            <textarea
-              className="field-textarea"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Scope, rubric notes, or deliverables..."
-            />
-          </label>
+          {dateError && <div className="error-banner" style={{ marginTop: 10, marginBottom: 0 }}>{dateError}</div>}
 
           <div className="modal-actions">
             <button type="button" className="secondary-button" onClick={() => navigate('/assignments')}>
