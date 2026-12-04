@@ -7,12 +7,64 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE IF NOT EXISTS profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   full_name TEXT NOT NULL,
+  matric_number TEXT,
   email TEXT UNIQUE NOT NULL,
-  major TEXT DEFAULT 'Computer Science',
+  major TEXT DEFAULT '',
   role_label TEXT DEFAULT 'Student',
   avatar_initials TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS matric_number TEXT;
+ALTER TABLE profiles ALTER COLUMN major SET DEFAULT '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_matric_number_unique
+  ON profiles (UPPER(matric_number))
+  WHERE matric_number IS NOT NULL AND BTRIM(matric_number) <> '';
+
+-- Automatically create/sync a profile row when a Supabase Auth user signs up
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_full_name TEXT;
+  v_matric TEXT;
+  v_initials TEXT;
+BEGIN
+  v_full_name := COALESCE(NULLIF(BTRIM(NEW.raw_user_meta_data->>'full_name'), ''), SPLIT_PART(NEW.email, '@', 1));
+  v_matric := NULLIF(UPPER(BTRIM(NEW.raw_user_meta_data->>'matric_number')), '');
+  v_initials := UPPER(
+    LEFT(SPLIT_PART(v_full_name, ' ', 1), 1) ||
+    COALESCE(NULLIF(LEFT(SPLIT_PART(v_full_name, ' ', 2), 1), ''), SUBSTRING(SPLIT_PART(v_full_name, ' ', 1) FROM 2 FOR 1))
+  );
+
+  INSERT INTO public.profiles (id, full_name, matric_number, email, major, role_label, avatar_initials)
+  VALUES (
+    NEW.id,
+    v_full_name,
+    v_matric,
+    LOWER(NEW.email),
+    COALESCE(NEW.raw_user_meta_data->>'major', ''),
+    COALESCE(NULLIF(NEW.raw_user_meta_data->>'role_label', ''), 'Student'),
+    NULLIF(v_initials, '')
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    full_name = EXCLUDED.full_name,
+    matric_number = COALESCE(EXCLUDED.matric_number, public.profiles.matric_number),
+    email = EXCLUDED.email;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_new_user();
 
 -- Course / Subject folders
 CREATE TABLE IF NOT EXISTS subjects (
@@ -113,3 +165,14 @@ CREATE TABLE IF NOT EXISTS notifications (
   link TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Ensure Express backend (service_role) has full access to all tables and sequences
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public TO service_role;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT ALL PRIVILEGES ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT ALL PRIVILEGES ON SEQUENCES TO service_role;

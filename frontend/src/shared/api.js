@@ -1,23 +1,9 @@
 import { supabase } from './supabase.js'
 
-const TOKEN_KEY = 'syncdup_auth_token'
-
-export function getLocalToken() {
-  return localStorage.getItem(TOKEN_KEY) || 'local:user-alex-morgan'
-}
-
-export function setLocalToken(token) {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token)
-  } else {
-    localStorage.removeItem(TOKEN_KEY)
-  }
-}
-
-// Calls the Express backend and attaches the logged-in user's token (Supabase JWT or local session token).
+// Calls the Express backend and attaches the logged-in user's Supabase JWT.
 export async function api(path, { method = 'GET', body } = {}) {
   const session = supabase ? (await supabase.auth.getSession()).data.session : null
-  const token = session?.access_token || getLocalToken()
+  const token = session?.access_token
 
   const res = await fetch(`/api${path}`, {
     method,
@@ -28,7 +14,19 @@ export async function api(path, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   })
 
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'Request failed')
+  const rawText = await res.text()
+  let data = {}
+  try {
+    data = rawText ? JSON.parse(rawText) : {}
+  } catch {
+    data = {}
+  }
+
+  if (!res.ok) {
+    if (res.status >= 500 && !data.error) {
+      throw new Error('Cannot reach backend server (http://localhost:5000). Run "npm run dev" from the project root.')
+    }
+    throw new Error(data.error || `Request failed (${res.status})`)
+  }
   return data
 }

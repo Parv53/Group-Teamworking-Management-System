@@ -179,7 +179,7 @@ export async function createAssignment(user, { subject_id, title, description, d
 
   const chosenStatus = status || 'To do'
   const dueLabel = formatDueLabel(due_date, chosenStatus)
-  const fullName = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Alex Morgan'
+  const fullName = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student'
 
   if (!supabase) {
     const db = readDb()

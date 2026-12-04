@@ -86,11 +86,11 @@ export default function AppShell({ children, activeNavOverride }) {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="avatar" title={profile?.full_name}>
-            {profile?.avatar_initials || 'AM'}
+          <div className="avatar" title={profile?.full_name || 'Student'}>
+            {profile?.avatar_initials || 'ST'}
           </div>
           <div className="footer-user-meta">
-            <strong>{profile?.full_name || 'Alex Morgan'}</strong>
+            <strong>{profile?.full_name || 'Student'}</strong>
             <span>{profile?.role_label || 'Student'}</span>
           </div>
           <button

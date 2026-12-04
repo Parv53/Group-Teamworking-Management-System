@@ -1,5 +1,4 @@
 import { supabase } from '../config/supabase.js'
-import { DEMO_USER_ID, newId, readDb, writeDb } from '../config/localStore.js'
 
 function toInitials(name) {
   const parts = String(name || 'User').trim().split(/\s+/)
@@ -7,30 +6,62 @@ function toInitials(name) {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
 
-function sanitizeUser(user) {
-  return {
-    id: user.id,
-    full_name: user.full_name,
-    email: user.email,
-    major: user.major || 'Computer Science',
-    role_label: user.role_label || 'Student',
-    avatar_initials: user.avatar_initials || toInitials(user.full_name),
+function ensureSupabase() {
+  if (!supabase) {
+    const err = new Error('Supabase is not configured on the server')
+    err.status = 500
+    throw err
   }
 }
 
-export async function login({ email, password }) {
-  if (!supabase) {
-    const db = readDb()
-    const normalized = String(email || '').trim().toLowerCase()
-    const user = db.users.find((u) => u.email.toLowerCase() === normalized)
-    if (!user || (password && user.password !== password)) {
-      const err = new Error('Invalid email or password')
-      err.status = 401
-      throw err
-    }
-    return { user: sanitizeUser(user), token: `local:${user.id}` }
+export async function checkAvailability({ email, matric_number }) {
+  ensureSupabase()
+
+  const normalizedEmail = String(email || '').trim().toLowerCase()
+  const normalizedMatric = String(matric_number || '').trim().toUpperCase()
+
+  if (!normalizedEmail || !normalizedMatric) {
+    const err = new Error('Email and matric number are required')
+    err.status = 400
+    throw err
   }
 
+  const { data: matricMatch, error: matricErr } = await supabase
+    .from('profiles')
+    .select('id, email')
+    .ilike('matric_number', normalizedMatric)
+    .maybeSingle()
+
+  if (matricErr) throw matricErr
+
+  if (matricMatch && matricMatch.email?.toLowerCase() !== normalizedEmail) {
+    const err = new Error('This matric number is already registered to another account.')
+    err.status = 409
+    throw err
+  }
+
+  const { data: emailMatch, error: emailErr } = await supabase
+    .from('profiles')
+    .select('id')
+    .ilike('email', normalizedEmail)
+    .maybeSingle()
+
+  if (emailErr) throw emailErr
+
+  if (emailMatch) {
+    const { data: authUser } = await supabase.auth.admin.getUserById(emailMatch.id)
+    if (authUser?.user?.email_confirmed_at) {
+      const err = new Error('An account with this email already exists. Please sign in.')
+      err.status = 409
+      throw err
+    }
+  }
+
+  return { available: true }
+}
+
+export async function login({ email, password }) {
+  ensureSupabase()
   const { data, error } = await supabase.auth.signInWithPassword({ email, password })
   if (error) {
     const err = new Error(error.message)
@@ -40,39 +71,35 @@ export async function login({ email, password }) {
   return { user: data.user, token: data.session?.access_token }
 }
 
-export async function register({ full_name, email, password, major }) {
-  if (!supabase) {
-    const db = readDb()
-    const normalized = String(email || '').trim().toLowerCase()
-    if (!full_name?.trim() || !normalized || !password) {
-      const err = new Error('Name, email, and password are required')
-      err.status = 400
-      throw err
-    }
-    if (db.users.some((u) => u.email.toLowerCase() === normalized)) {
-      const err = new Error('An account with this email already exists')
-      err.status = 409
-      throw err
-    }
-    const newUser = {
-      id: newId('user'),
-      full_name: full_name.trim(),
-      email: normalized,
-      password,
-      major: major?.trim() || 'Computer Science',
-      role_label: 'Student',
-      avatar_initials: toInitials(full_name),
-      created_at: new Date().toISOString(),
-    }
-    db.users.push(newUser)
-    writeDb(db)
-    return { user: sanitizeUser(newUser), token: `local:${newUser.id}` }
+export async function register({ full_name, matric_number, email, password }) {
+  ensureSupabase()
+
+  const trimmedName = String(full_name || '').trim()
+  const normalizedMatric = String(matric_number || '').trim().toUpperCase()
+  const normalizedEmail = String(email || '').trim().toLowerCase()
+
+  if (!trimmedName || !normalizedMatric || !normalizedEmail || !password) {
+    const err = new Error('Full name, matric number, email, and password are required')
+    err.status = 400
+    throw err
+  }
+  if (String(password).length < 8) {
+    const err = new Error('Password must be at least 8 characters long')
+    err.status = 400
+    throw err
   }
 
+  await checkAvailability({ email: normalizedEmail, matric_number: normalizedMatric })
+
   const { data, error } = await supabase.auth.signUp({
-    email,
+    email: normalizedEmail,
     password,
-    options: { data: { full_name, major: major || 'Computer Science' } },
+    options: {
+      data: {
+        full_name: trimmedName,
+        matric_number: normalizedMatric,
+      },
+    },
   })
   if (error) {
     const err = new Error(error.message)
@@ -83,55 +110,92 @@ export async function register({ full_name, email, password, major }) {
 }
 
 export async function getProfile(user) {
-  if (!supabase) {
-    const db = readDb()
-    const found = db.users.find((u) => u.id === user?.id) || db.users.find((u) => u.id === DEMO_USER_ID) || db.users[0]
-    return sanitizeUser(found)
+  ensureSupabase()
+
+  const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle()
+  if (error) throw error
+
+  if (data) return data
+
+  const fallbackName =
+    user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student'
+  const fallbackMatric = user.user_metadata?.matric_number
+    ? String(user.user_metadata.matric_number).trim().toUpperCase()
+    : null
+
+  const newProfile = {
+    id: user.id,
+    email: String(user.email || '').toLowerCase(),
+    full_name: fallbackName,
+    matric_number: fallbackMatric,
+    major: user.user_metadata?.major || '',
+    role_label: user.user_metadata?.role_label || 'Student',
+    avatar_initials: toInitials(fallbackName),
   }
 
-  const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).single()
-  if (error || !data) {
-    return {
-      id: user.id,
-      email: user.email,
-      full_name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student',
-      major: user.user_metadata?.major || 'Computer Science',
-      role_label: 'Student',
-      avatar_initials: toInitials(user.user_metadata?.full_name || user.email),
-    }
-  }
-  return data
+  const { data: created, error: insertError } = await supabase
+    .from('profiles')
+    .upsert(newProfile, { onConflict: 'id' })
+    .select()
+    .single()
+
+  if (insertError) throw insertError
+  return created
 }
 
 export async function updateProfile(user, updates) {
-  if (!supabase) {
-    const db = readDb()
-    const idx = db.users.findIndex((u) => u.id === user?.id)
-    if (idx === -1) {
-      const err = new Error('Profile not found')
-      err.status = 404
+  ensureSupabase()
+
+  const payload = {}
+
+  if (updates.full_name !== undefined) {
+    const trimmed = String(updates.full_name).trim()
+    if (!trimmed) {
+      const err = new Error('Full name is required')
+      err.status = 400
       throw err
     }
-    const current = db.users[idx]
-    const nextName = updates.full_name?.trim() || current.full_name
-    db.users[idx] = {
-      ...current,
-      full_name: nextName,
-      major: updates.major !== undefined ? updates.major.trim() : current.major,
-      role_label: updates.role_label !== undefined ? updates.role_label.trim() : current.role_label,
-      avatar_initials: toInitials(nextName),
-    }
-    writeDb(db)
-    return sanitizeUser(db.users[idx])
+    payload.full_name = trimmed
+    payload.avatar_initials = toInitials(trimmed)
   }
 
-  const payload = {
-    full_name: updates.full_name,
-    major: updates.major,
-    role_label: updates.role_label,
-    avatar_initials: updates.full_name ? toInitials(updates.full_name) : undefined,
+  if (updates.matric_number !== undefined) {
+    const normalizedMatric = String(updates.matric_number).trim().toUpperCase()
+    if (!normalizedMatric) {
+      const err = new Error('Matric number is required')
+      err.status = 400
+      throw err
+    }
+    const { data: existing, error: checkErr } = await supabase
+      .from('profiles')
+      .select('id')
+      .ilike('matric_number', normalizedMatric)
+      .neq('id', user.id)
+      .maybeSingle()
+    if (checkErr) throw checkErr
+    if (existing) {
+      const err = new Error('This matric number is already used by another account.')
+      err.status = 409
+      throw err
+    }
+    payload.matric_number = normalizedMatric
   }
-  const { data, error } = await supabase.from('profiles').update(payload).eq('id', user.id).select().single()
+
+  if (updates.major !== undefined) {
+    payload.major = String(updates.major).trim()
+  }
+
+  if (updates.role_label !== undefined) {
+    payload.role_label = String(updates.role_label).trim() || 'Student'
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(payload)
+    .eq('id', user.id)
+    .select()
+    .single()
+
   if (error) throw error
   return data
 }

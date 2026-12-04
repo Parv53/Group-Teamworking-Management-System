@@ -88,7 +88,7 @@ export async function postMessage(user, submoduleId, { content }) {
     err.status = 400
     throw err
   }
-  const senderName = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Alex Morgan'
+  const senderName = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student'
 
   if (!supabase) {
     const db = readDb()

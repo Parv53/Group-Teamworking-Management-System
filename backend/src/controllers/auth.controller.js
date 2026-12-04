@@ -1,5 +1,14 @@
 import * as authService from '../services/auth.service.js'
 
+export async function checkAvailability(req, res, next) {
+  try {
+    const result = await authService.checkAvailability(req.body)
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
 export async function login(req, res, next) {
   try {
     const result = await authService.login(req.body)

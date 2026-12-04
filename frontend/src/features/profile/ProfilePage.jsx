@@ -5,14 +5,17 @@ import AppShell from '@/shared/AppShell.jsx'
 export default function ProfilePage() {
   const { profile, updateProfile } = useAuth()
   const [fullName, setFullName] = useState(profile?.full_name || '')
+  const [matricNumber, setMatricNumber] = useState(profile?.matric_number || '')
   const [major, setMajor] = useState(profile?.major || '')
   const [roleLabel, setRoleLabel] = useState(profile?.role_label || 'Student')
   const [saving, setSaving] = useState(false)
   const [savedNotice, setSavedNotice] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     if (profile) {
       setFullName(profile.full_name || '')
+      setMatricNumber(profile.matric_number || '')
       setMajor(profile.major || '')
       setRoleLabel(profile.role_label || 'Student')
     }
@@ -20,14 +23,20 @@ export default function ProfilePage() {
 
   const handleSave = async (e) => {
     e.preventDefault()
-    if (!fullName.trim() || saving) return
+    if (!fullName.trim() || !matricNumber.trim() || saving) return
     setSaving(true)
     setSavedNotice(false)
+    setError('')
     try {
-      await updateProfile({ full_name: fullName.trim(), major: major.trim(), role_label: roleLabel.trim() })
+      await updateProfile({
+        full_name: fullName.trim(),
+        matric_number: matricNumber.trim().toUpperCase(),
+        major: major.trim(),
+        role_label: roleLabel.trim() || 'Student',
+      })
       setSavedNotice(true)
     } catch (err) {
-      console.error(err)
+      setError(err.message || 'Could not save profile changes.')
     } finally {
       setSaving(false)
     }
@@ -41,11 +50,16 @@ export default function ProfilePage() {
         <p>Manage your personal details and group preferences.</p>
 
         <div className="profile-card">
-          <div className="profile-avatar">{profile?.avatar_initials || 'AM'}</div>
+          <div className="profile-avatar">{profile?.avatar_initials || 'ST'}</div>
           <div>
-            <h2>{profile?.full_name || 'Alex Morgan'}</h2>
-            <p>{profile?.email || 'alex.morgan@university.edu'}</p>
-            <span className="profile-tag">{profile?.major || 'Computer Science'}</span>
+            <h2>{profile?.full_name || 'Student'}</h2>
+            <p>
+              {profile?.email || ''}
+              {profile?.matric_number ? ` · ${profile.matric_number}` : ''}
+            </p>
+            <span className="profile-tag">
+              {profile?.major || profile?.role_label || 'Student'}
+            </span>
           </div>
         </div>
 
@@ -54,6 +68,8 @@ export default function ProfilePage() {
           <p style={{ fontSize: 12, color: '#7c8987' }}>
             Changes appear across your subject rooms, team badges, and sidebar.
           </p>
+
+          {error && <div className="error-banner" style={{ marginTop: 12 }}>{error}</div>}
 
           <div className="form-grid">
             <label className="field-label">
@@ -66,24 +82,36 @@ export default function ProfilePage() {
               />
             </label>
             <label className="field-label">
-              Department / Major
+              Matric number
               <input
                 className="field-input"
-                value={major}
-                onChange={(e) => setMajor(e.target.value)}
+                required
+                value={matricNumber}
+                onChange={(e) => setMatricNumber(e.target.value)}
               />
             </label>
           </div>
 
-          <label className="field-label" style={{ marginTop: 14 }}>
-            Role label
-            <input
-              className="field-input"
-              value={roleLabel}
-              onChange={(e) => setRoleLabel(e.target.value)}
-              placeholder="Student"
-            />
-          </label>
+          <div className="form-grid" style={{ marginTop: 14 }}>
+            <label className="field-label">
+              Department / Course of study
+              <input
+                className="field-input"
+                value={major}
+                onChange={(e) => setMajor(e.target.value)}
+                placeholder="e.g. Computer Science"
+              />
+            </label>
+            <label className="field-label">
+              Role label
+              <input
+                className="field-input"
+                value={roleLabel}
+                onChange={(e) => setRoleLabel(e.target.value)}
+                placeholder="Student"
+              />
+            </label>
+          </div>
 
           <div className="modal-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: 12, color: '#487c72', fontWeight: 600 }}>
