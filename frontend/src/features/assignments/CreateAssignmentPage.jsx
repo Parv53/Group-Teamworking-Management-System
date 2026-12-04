@@ -85,11 +85,10 @@ export default function CreateAssignmentPage() {
             <input
               type="date"
               min={todayStr}
-              className="field-input"
-              value={dueDate}
+              value={newDueDate}
               onChange={(e) => {
-                setDueDate(e.target.value)
-                setDateError('')
+                setNewDueDate(e.target.value)
+                setAssignmentError('')
               }}
             />
           </label>

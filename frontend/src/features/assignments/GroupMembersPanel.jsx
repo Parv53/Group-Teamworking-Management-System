@@ -4,9 +4,7 @@ import {
   CloseIcon,
   CopyIcon,
   LeaderIcon,
-  LinkIcon,
   MemberIcon,
-  QrCodeIcon,
   UsersIcon,
 } from '@/shared/Icons.jsx'
 import QrCodeSvg from '@/shared/QrCodeSvg.jsx'
@@ -19,7 +17,6 @@ export default function GroupMembersPanel({
   currentUserEmail,
 }) {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
-  const [inviteMethod, setInviteMethod] = useState('link')
   const [copied, setCopied] = useState(false)
 
   const inviteUrl = `${window.location.origin}/assignments/join/${assignmentId}`
@@ -109,75 +106,40 @@ export default function GroupMembersPanel({
             </span>
             <h2 id="invite-member-title">Invite member</h2>
             <p>
-              Share an invite link or let teammates scan the QR code to join{' '}
+              Scan the QR code or share the invite link to join{' '}
               <strong>{assignmentTitle || 'this assignment room'}</strong>.
             </p>
 
-            <div className="invite-method-tabs" role="tablist" aria-label="Invite method">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inviteMethod === 'link'}
-                className={`invite-method-tab ${inviteMethod === 'link' ? 'active' : ''}`}
-                onClick={() => setInviteMethod('link')}
-              >
-                <span className="meta-icon">
-                  <LinkIcon />
-                </span>
-                Invite link
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inviteMethod === 'qr'}
-                className={`invite-method-tab ${inviteMethod === 'qr' ? 'active' : ''}`}
-                onClick={() => setInviteMethod('qr')}
-              >
-                <span className="meta-icon">
-                  <QrCodeIcon />
-                </span>
-                QR code
-              </button>
+            <div className="invite-qr-section">
+              <div className="invite-qr-card">
+                <QrCodeSvg value={inviteUrl} size={168} />
+              </div>
+              <p className="invite-qr-caption">
+                Scan with a phone camera to open the invite link
+              </p>
             </div>
 
-            {inviteMethod === 'link' ? (
-              <div className="invite-link-section">
-                <label htmlFor="invite-link-input">Shareable invite link</label>
-                <div className="invite-link-row">
-                  <input
-                    id="invite-link-input"
-                    type="text"
-                    readOnly
-                    value={inviteUrl}
-                    onFocus={(e) => e.target.select()}
-                  />
-                  <button type="button" className="primary-button" onClick={handleCopyLink}>
-                    <span className="meta-icon">
-                      {copied ? <CheckIcon /> : <CopyIcon />}
-                    </span>
-                    {copied ? 'Copied!' : 'Copy link'}
-                  </button>
-                </div>
-                <p className="invite-hint">
-                  Anyone signed in to SYNCD-UP who opens this link will join as a group member.
-                </p>
-              </div>
-            ) : (
-              <div className="invite-qr-section">
-                <div className="invite-qr-card">
-                  <QrCodeSvg value={inviteUrl} size={196} />
-                </div>
-                <p className="invite-qr-caption">
-                  Scan this QR code with a phone camera to open the invite link and join the room.
-                </p>
-                <button type="button" className="secondary-button" onClick={handleCopyLink}>
+            <div className="invite-link-section">
+              <label htmlFor="invite-link-input">Shareable invite link</label>
+              <div className="invite-link-row">
+                <input
+                  id="invite-link-input"
+                  type="text"
+                  readOnly
+                  value={inviteUrl}
+                  onFocus={(e) => e.target.select()}
+                />
+                <button type="button" className="primary-button" onClick={handleCopyLink}>
                   <span className="meta-icon">
                     {copied ? <CheckIcon /> : <CopyIcon />}
                   </span>
-                  {copied ? 'Link copied!' : 'Copy invite link'}
+                  {copied ? 'Copied!' : 'Copy link'}
                 </button>
               </div>
-            )}
+              <p className="invite-hint">
+                Anyone signed in to SYNCD-UP who opens this link will join as a group member.
+              </p>
+            </div>
 
             <div className="modal-actions">
               <button

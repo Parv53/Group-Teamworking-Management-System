@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '@/shared/api.js'
+import { getTodayLocalISO } from '@/shared/dateUtils.js'
 import { CloseIcon, FolderIcon } from '@/shared/Icons.jsx'
 
 const STATUS_ORDER = ['To do', 'In progress', 'Done']
@@ -9,7 +10,9 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
   const [title, setTitle] = useState('')
   const [assignee, setAssignee] = useState(members[0]?.name || 'Unassigned')
   const [dueDate, setDueDate] = useState('')
+  const [dateError, setDateError] = useState('')
   const [creating, setCreating] = useState(false)
+  const todayStr = getTodayLocalISO()
 
   useEffect(() => {
     if (members.length > 0 && !members.some((m) => m.name === assignee)) {
@@ -17,9 +20,24 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
     }
   }, [members, assignee])
 
+  const openAddModal = () => {
+    setDateError('')
+    setIsAddModalOpen(true)
+  }
+
+  const closeAddModal = () => {
+    setDateError('')
+    setIsAddModalOpen(false)
+  }
+
   const handleAdd = async (e) => {
     e.preventDefault()
     if (!title.trim() || creating) return
+    if (dueDate && dueDate < todayStr) {
+      setDateError('Due date cannot be in the past.')
+      return
+    }
+    setDateError('')
     setCreating(true)
     try {
       const { task } = await api('/tasks', {
@@ -69,15 +87,6 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
     }
   }
 
-  const deleteTask = async (taskId) => {
-    try {
-      await api(`/tasks/${taskId}`, { method: 'DELETE' })
-      onTasksChange(tasks.filter((t) => t.id !== taskId))
-    } catch (err) {
-      console.error(err)
-    }
-  }
-
   return (
     <div className="panel-card">
       <div className="panel-head">
@@ -88,7 +97,7 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
         <button
           type="button"
           className="primary-button"
-          onClick={() => setIsAddModalOpen(true)}
+          onClick={openAddModal}
         >
           + Add task
         </button>
@@ -135,14 +144,6 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  className="icon-btn-muted"
-                  onClick={() => deleteTask(task.id)}
-                  title="Remove task"
-                >
-                  Remove
-                </button>
               </div>
             )
           })}
@@ -150,12 +151,12 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
       )}
 
       {isAddModalOpen && (
-        <div className="modal-backdrop" onMouseDown={() => setIsAddModalOpen(false)}>
+        <div className="modal-backdrop" onMouseDown={closeAddModal}>
           <form className="modal" onSubmit={handleAdd} onMouseDown={(e) => e.stopPropagation()}>
             <button
               type="button"
               className="close-button"
-              onClick={() => setIsAddModalOpen(false)}
+              onClick={closeAddModal}
               aria-label="Close"
             >
               <CloseIcon />
@@ -189,15 +190,24 @@ export default function TaskBoard({ assignmentId, tasks, members, onTasksChange 
               Due date <span>(optional)</span>
               <input
                 type="date"
+                min={todayStr}
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => {
+                  setDueDate(e.target.value)
+                  setDateError('')
+                }}
               />
             </label>
+            {dateError && (
+              <div className="error-banner" style={{ marginTop: 10, marginBottom: 0 }}>
+                {dateError}
+              </div>
+            )}
             <div className="modal-actions">
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => setIsAddModalOpen(false)}
+                onClick={closeAddModal}
               >
                 Cancel
               </button>
