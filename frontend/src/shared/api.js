@@ -4,14 +4,15 @@ import { supabase } from './supabase.js'
 export async function api(path, { method = 'GET', body } = {}) {
   const session = supabase ? (await supabase.auth.getSession()).data.session : null
   const token = session?.access_token
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData
 
   const res = await fetch(`/api${path}`, {
     method,
     headers: {
-      'Content-Type': 'application/json',
+      ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
   })
 
   const rawText = await res.text()

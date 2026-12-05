@@ -261,10 +261,10 @@ export default function AssignmentRoomPage() {
       prev.map((sub) =>
         sub.id === chatroomId
           ? {
-              ...sub,
-              message_count: (sub.message_count ?? 0) + 1,
-              last_message: message,
-            }
+            ...sub,
+            message_count: (sub.message_count ?? 0) + 1,
+            last_message: message,
+          }
           : sub,
       ),
     )
@@ -486,9 +486,8 @@ export default function AssignmentRoomPage() {
           <div className="tab-tooltip-anchor">
             <button
               type="button"
-              className={`tab-pill ${activeTab === 'members' ? 'active' : ''} ${
-                showInviteTooltip && activeTab !== 'members' ? 'tab-highlight' : ''
-              }`}
+              className={`tab-pill ${activeTab === 'members' ? 'active' : ''} ${showInviteTooltip && activeTab !== 'members' ? 'tab-highlight' : ''
+                }`}
               onClick={() => switchTab('members')}
             >
               <span>Group Members</span>
@@ -580,6 +579,7 @@ export default function AssignmentRoomPage() {
           <SubmissionChecklist
             assignmentId={assignmentId}
             requirements={requirements}
+            isLeader={roleLabel === 'Leader'}
             onRequirementsChange={handleRequirementsChange}
           />
         )}

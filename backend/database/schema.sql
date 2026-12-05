@@ -176,3 +176,10 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT ALL PRIVILEGES ON TABLES TO service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT ALL PRIVILEGES ON SEQUENCES TO service_role;
+
+
+ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_type TEXT DEFAULT '';
+ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_name TEXT;
+ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_url TEXT;
+ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS mime_type TEXT;
+ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_size BIGINT;
