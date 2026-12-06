@@ -298,7 +298,7 @@ export default function ChatroomPanel({
   const isYou = (member) =>
     Boolean(
       (profile?.id && member.user_id === profile.id) ||
-        (profile?.email && member.email?.toLowerCase() === profile.email.toLowerCase()),
+      (profile?.email && member.email?.toLowerCase() === profile.email.toLowerCase()),
     )
 
   if (!activeChatroom) {
@@ -485,6 +485,7 @@ export default function ChatroomPanel({
             const sticker = parseSticker(msg.content)
             const isSearchMatch = searchQuery.trim() && matchedIdSet.has(msg.id)
             const isPulsing = highlightedMsgId === msg.id
+            const isWheelAnnouncement = String(msg.content || '').startsWith('🎡 Spin the Wheel:')
 
             return (
               <div key={msg.id} className="chat-message-group">
@@ -494,37 +495,48 @@ export default function ChatroomPanel({
                   </div>
                 )}
 
-                <div
-                  ref={(el) => {
-                    if (el) messageRefs.current[msg.id] = el
-                  }}
-                  className={`chat-bubble-row ${isMine ? 'mine' : ''} ${
-                    isSearchMatch ? 'search-match' : ''
-                  } ${isPulsing ? 'search-focus' : ''}`}
-                >
-                  <div className="chat-avatar">{msg.sender_initials || 'TM'}</div>
-                  <div>
-                    <div className="chat-meta">
-                      <strong>{isMine ? 'You' : msg.sender_name}</strong>
-                      <span>{timeStr}</span>
-                    </div>
-                    {sticker ? (
-                      <div
-                        className="chat-sticker-card"
-                        style={{
-                          background: sticker.bg,
-                          borderColor: sticker.border,
-                          color: sticker.color,
-                        }}
-                      >
-                        <span className="chat-sticker-emoji">{sticker.emoji}</span>
-                        <span className="chat-sticker-label">{sticker.label}</span>
-                      </div>
-                    ) : (
-                      <div className="chat-bubble">{msg.content}</div>
-                    )}
+                {isWheelAnnouncement ? (
+                  <div
+                    ref={(el) => {
+                      if (el) messageRefs.current[msg.id] = el
+                    }}
+                    className={`chat-center-announcement ${isSearchMatch ? 'search-match' : ''
+                      } ${isPulsing ? 'search-focus' : ''}`}
+                  >
+                    <span>{msg.content}</span>
                   </div>
-                </div>
+                ) : (
+                  <div
+                    ref={(el) => {
+                      if (el) messageRefs.current[msg.id] = el
+                    }}
+                    className={`chat-bubble-row ${isMine ? 'mine' : ''} ${isSearchMatch ? 'search-match' : ''
+                      } ${isPulsing ? 'search-focus' : ''}`}
+                  >
+                    <div className="chat-avatar">{msg.sender_initials || 'TM'}</div>
+                    <div>
+                      <div className="chat-meta">
+                        <strong>{isMine ? 'You' : msg.sender_name}</strong>
+                        <span>{timeStr}</span>
+                      </div>
+                      {sticker ? (
+                        <div
+                          className="chat-sticker-card"
+                          style={{
+                            background: sticker.bg,
+                            borderColor: sticker.border,
+                            color: sticker.color,
+                          }}
+                        >
+                          <span className="chat-sticker-emoji">{sticker.emoji}</span>
+                          <span className="chat-sticker-label">{sticker.label}</span>
+                        </div>
+                      ) : (
+                        <div className="chat-bubble">{msg.content}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )
           })
@@ -703,11 +715,14 @@ export default function ChatroomPanel({
       {/* Spin the Wheel modal */}
       {isSpinOpen && (
         <SpinWheelModal
+          isOpen={isSpinOpen}
           assignmentId={assignmentId}
           chatroomName={activeChatroom.name}
+          members={chatroomMembers}
           chatroomMembers={chatroomMembers}
           tasks={tasks}
           onTasksChange={onTasksChange}
+          onAnnounce={postChatContent}
           onPostAnnouncement={postChatContent}
           onClose={() => setIsSpinOpen(false)}
         />
