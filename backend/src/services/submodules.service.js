@@ -1,5 +1,69 @@
 import { supabase } from '../config/supabase.js'
 import { newId, readDb, writeDb } from '../config/localStore.js'
+import { getMembership, httpError } from './access.js'
+
+// ---------------------------------------------------------------------------
+// Chatroom access rules
+//  - Main Chatroom (and any room that is not a group room): every member.
+//  - Group chatroom (room name == tag name): only members who currently hold that tag.
+//  - Crown holders (Leader) can enter every chatroom, including ones created later,
+//    so newly promoted leaders are "added" to all chatrooms automatically.
+// Access is computed from the member's CURRENT tag on every request, so changing a tag
+// instantly removes the old group room and grants the new one.
+// ---------------------------------------------------------------------------
+const MAIN_ROOM_NAMES = new Set(['main chatroom', 'general planning'])
+const normName = (name) => String(name || '').trim().toLowerCase()
+
+async function loadAssignmentTags(assignmentId) {
+  const { data, error } = await supabase
+    .from('member_tags')
+    .select('id, name, color')
+    .eq('assignment_id', assignmentId)
+  if (error) throw error
+  return data || []
+}
+
+function findGroupTag(submodule, tags) {
+  const name = normName(submodule?.name)
+  if (!name || MAIN_ROOM_NAMES.has(name)) return null
+  return (tags || []).find((t) => normName(t.name) === name) || null
+}
+
+export function canAccessChatroom(submodule, me, tags) {
+  if (me?.role === 'Leader') return true
+  const groupTag = findGroupTag(submodule, tags)
+  if (!groupTag) return true
+  return Boolean(me?.tag_id) && me.tag_id === groupTag.id
+}
+
+export function buildDeniedMessage(submodule, me, tags) {
+  const myTag = (tags || []).find((t) => t.id === me?.tag_id)
+  const target = `#${submodule?.name || 'this chatroom'}`
+  if (myTag) {
+    return `You are not allowed to enter ${target}. You can only chat in #${myTag.name} (your group chatroom) and the Main Chatroom.`
+  }
+  return `You are not allowed to enter ${target}. You can only chat in the Main Chatroom.`
+}
+
+// Throws 403 when the caller may not use this chatroom. Returns the room + membership.
+export async function assertChatroomAccess(user, submoduleId) {
+  const { data: submodule, error } = await supabase
+    .from('submodules')
+    .select('*')
+    .eq('id', submoduleId)
+    .maybeSingle()
+  if (error) throw error
+  if (!submodule) throw httpError(404, 'Chatroom not found')
+
+  const ctx = await getMembership(user, submodule.assignment_id)
+  const tags = await loadAssignmentTags(submodule.assignment_id)
+  if (!canAccessChatroom(submodule, ctx.me, tags)) {
+    const err = httpError(403, buildDeniedMessage(submodule, ctx.me, tags))
+    err.code = 'CHATROOM_FORBIDDEN'
+    throw err
+  }
+  return { submodule, ctx }
+}
 
 const STICKER_LABELS = {
   great_job: 'Great Job!',
@@ -38,7 +102,7 @@ function sortSubmodulesMainFirst(list) {
   })
 }
 
-export async function listByAssignment(assignmentId, userId = null) {
+export async function listByAssignment(assignmentId, user = null) {
   if (!supabase) {
     const db = readDb()
     let changed = false
@@ -136,15 +200,23 @@ export async function listByAssignment(assignmentId, userId = null) {
     }
   }
 
+  // Rooms the caller may not enter stay visible in the list but are flagged and have no preview.
+  const ctx = await getMembership(user, assignmentId)
+  const allTags = await loadAssignmentTags(assignmentId)
+
   const mapped = rows.map((sub) => {
     const sortedMsgs = [...(sub.messages || [])].sort(
       (a, b) => new Date(a.created_at) - new Date(b.created_at),
     )
     const last = sortedMsgs[sortedMsgs.length - 1] || null
+    const allowed = canAccessChatroom(sub, ctx.me, allTags)
+    const { messages: _hidden, ...rest } = sub
     return {
-      ...sub,
-      message_count: sortedMsgs.length,
-      last_message: last ? { ...last, content: formatMessageText(last.content) } : null,
+      ...rest,
+      can_access: allowed,
+      deny_message: allowed ? null : buildDeniedMessage(sub, ctx.me, allTags),
+      message_count: allowed ? sortedMsgs.length : 0,
+      last_message: allowed && last ? { ...last, content: formatMessageText(last.content) } : null,
     }
   })
 
@@ -152,6 +224,7 @@ export async function listByAssignment(assignmentId, userId = null) {
 }
 
 export async function createSubmodule(user, { assignment_id, name, description }) {
+  await getMembership(user, assignment_id)
   if (!name?.trim()) {
     const err = new Error('Submodule name is required')
     err.status = 400

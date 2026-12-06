@@ -27,7 +27,10 @@ export async function api(path, { method = 'GET', body } = {}) {
     if (res.status >= 500 && !data.error) {
       throw new Error('Cannot reach backend server (http://localhost:5000). Run "npm run dev" from the project root.')
     }
-    throw new Error(data.error || `Request failed (${res.status})`)
+    const failure = new Error(data.error || `Request failed (${res.status})`)
+    failure.status = res.status
+    failure.code = data.code
+    throw failure
   }
   return data
 }

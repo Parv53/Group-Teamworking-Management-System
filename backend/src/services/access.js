@@ -32,6 +32,32 @@ export async function getMembership(user, assignmentId) {
   return { assignment, members: memberList, me, isAdmin: me.role === 'Leader' }
 }
 
+// IDs of every assignment the caller belongs to (matched by user id or invited email).
+export async function getMyAssignmentIds(user) {
+  const ids = new Set()
+  const email = String(user?.email || '').trim().toLowerCase()
+
+  if (user?.id) {
+    const { data, error } = await supabase.from('members').select('assignment_id').eq('user_id', user.id)
+    if (error) throw error
+    for (const row of data || []) ids.add(row.assignment_id)
+  }
+  if (email) {
+    const escaped = email.replace(/[\\%_]/g, (c) => `\\${c}`)
+    const { data, error } = await supabase.from('members').select('assignment_id').ilike('email', escaped)
+    if (error) throw error
+    for (const row of data || []) ids.add(row.assignment_id)
+  }
+  return [...ids]
+}
+
+export function findMyMember(members, user) {
+  const email = String(user?.email || '').trim().toLowerCase()
+  return (members || []).find(
+    (m) => (user?.id && m.user_id === user.id) || (email && m.email?.toLowerCase() === email),
+  )
+}
+
 // Throws 403 unless the caller holds a crown in this assignment.
 export async function assertAdmin(user, assignmentId) {
   const ctx = await getMembership(user, assignmentId)

@@ -78,6 +78,13 @@ function getCountdownInfo(dueDate, isSubmitted, now) {
 
 const VALID_TABS = new Set(['chatrooms', 'tasks', 'members', 'submission'])
 
+// Keeps the current chatroom if the user can still enter it, otherwise falls back to the first allowed one (Main Chatroom).
+function pickAccessibleChatroomId(subs, currentId) {
+  const current = subs.find((s) => s.id === currentId)
+  if (current && current.can_access !== false) return currentId
+  return subs.find((s) => s.can_access !== false)?.id || null
+}
+
 export default function AssignmentRoomPage() {
   const { assignmentId } = useParams()
   const navigate = useNavigate()
@@ -98,6 +105,11 @@ export default function AssignmentRoomPage() {
     VALID_TABS.has(initialTabParam) ? initialTabParam : 'chatrooms',
   )
   const [activeChatroomId, setActiveChatroomId] = useState(null)
+  const [accessPopup, setAccessPopup] = useState('')
+  const [isLeaveOpen, setIsLeaveOpen] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const [leaveError, setLeaveError] = useState('')
+  const activeChatroomIdRef = useRef(null)
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
   const [manageMenuOpen, setManageMenuOpen] = useState(false)
   const [now, setNow] = useState(() => new Date())
@@ -121,6 +133,18 @@ export default function AssignmentRoomPage() {
 
   const chatDropdownRef = useRef(null)
   const manageMenuRef = useRef(null)
+
+  useEffect(() => {
+    activeChatroomIdRef.current = activeChatroomId
+  }, [activeChatroomId])
+
+  // Refresh chatroom access every 10s, so a tag change made by a leader takes effect without a reload.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') reloadSubmodules()
+    }, 10000)
+    return () => window.clearInterval(timer)
+  }, [assignmentId])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
@@ -150,7 +174,7 @@ export default function AssignmentRoomPage() {
         setSubjects(subjRes.subjects || [])
         const subs = subRes.submodules || []
         setSubmodules(subs)
-        setActiveChatroomId((prev) => (prev && subs.some((s) => s.id === prev) ? prev : subs[0]?.id || null))
+        setActiveChatroomId((prev) => pickAccessibleChatroomId(subs, prev))
         setTasks(taskRes.tasks || [])
         setRequirements(reqRes.requirements || [])
         setTags(tagRes.tags || [])
@@ -285,18 +309,64 @@ export default function AssignmentRoomPage() {
       )
       return { ...prev, members: nextMembers, role: me?.role || prev.role }
     })
+    reloadSubmodules()
+  }
+
+  // Re-reads the chatroom list. Access depends on each member's current tag, so this is what
+  // moves someone out of their old group chatroom and into the new one after a tag change.
+  const reloadSubmodules = async () => {
+    try {
+      const subRes = await api(`/submodules/assignment/${assignmentId}`)
+      const subs = subRes.submodules || []
+      const previous = subs.find((s) => s.id === activeChatroomIdRef.current)
+      if (previous && previous.can_access === false) {
+        setAccessPopup(previous.deny_message || 'You are not allowed to enter this chatroom.')
+      }
+      setSubmodules(subs)
+      setActiveChatroomId((prev) => pickAccessibleChatroomId(subs, prev))
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
+  const closeLeaveModal = () => {
+    setIsLeaveOpen(false)
+    setLeaveError('')
+  }
+
+  const handleLeaveAssignment = async () => {
+    if (leaving) return
+    setLeaving(true)
+    setLeaveError('')
+    try {
+      await api(`/assignments/${assignmentId}/leave`, { method: 'POST' })
+      navigate('/assignments', { replace: true })
+    } catch (err) {
+      // e.g. "crown someone else first" - shown inside the popup
+      setLeaveError(err.message || 'Could not leave this assignment.')
+    } finally {
+      setLeaving(false)
+    }
+  }
+
+  const handleChatroomAccessDenied = (message) => {
+    setAccessPopup(message || 'You are not allowed to enter this chatroom.')
+    reloadSubmodules()
+  }
+
+  const handleSelectChatroom = (sub) => {
+    setChatMenuOpen(false)
+    if (sub.can_access === false) {
+      setAccessPopup(sub.deny_message || 'You are not allowed to enter this chatroom.')
+      return
+    }
+    setActiveChatroomId(sub.id)
+    setActiveTab('chatrooms')
   }
 
   const handleTagsChange = async (nextTags) => {
     setTags(nextTags)
-    try {
-      const subRes = await api(`/submodules/assignment/${assignmentId}`)
-      const subs = subRes.submodules || []
-      setSubmodules(subs)
-      setActiveChatroomId((prev) => (prev && subs.some((s) => s.id === prev) ? prev : subs[0]?.id || null))
-    } catch (err) {
-      console.error(err)
-    }
+    await reloadSubmodules()
   }
 
   const handleMessagePosted = (chatroomId, message) => {
@@ -383,8 +453,9 @@ export default function AssignmentRoomPage() {
             : '1'
 
   const reqsDone = requirements.filter((r) => r.is_completed).length
+  const accessibleSubmodules = visibleSubmodules.filter((s) => s.can_access !== false)
   const activeChatroom =
-    visibleSubmodules.find((s) => s.id === activeChatroomId) || visibleSubmodules[0] || null
+    accessibleSubmodules.find((s) => s.id === activeChatroomId) || accessibleSubmodules[0] || null
   const { dueText, countdownText, tone } = getCountdownInfo(assignment.due_date, isSubmitted, now)
 
   return (
@@ -469,6 +540,10 @@ export default function AssignmentRoomPage() {
                 )}
               </div>
               )}
+
+              <button type="button" className="secondary-button" onClick={() => setIsLeaveOpen(true)}>
+                Leave
+              </button>
             </div>
           </div>
 
@@ -577,14 +652,10 @@ export default function AssignmentRoomPage() {
                           key={sub.id}
                           type="button"
                           role="menuitem"
-                          className={`tab-dropdown-item ${isSelected ? 'selected' : ''}`}
-                          onClick={() => {
-                            setActiveChatroomId(sub.id)
-                            setActiveTab('chatrooms')
-                            setChatMenuOpen(false)
-                          }}
+                          className={`tab-dropdown-item ${isSelected ? 'selected' : ''} ${sub.can_access === false ? 'locked' : ''}`}
+                          onClick={() => handleSelectChatroom(sub)}
                         >
-                          <span className="tab-dropdown-name"># {sub.name}</span>
+                          <span className="tab-dropdown-name"># {sub.name}{sub.can_access === false && <span className="tab-dropdown-lock"> 🔒</span>}</span>
                         </button>
                       )
                     })}
@@ -603,12 +674,8 @@ export default function AssignmentRoomPage() {
                               key={sub.id}
                               type="button"
                               role="menuitem"
-                              className={`tab-dropdown-item ${isSelected ? 'selected' : ''}`}
-                              onClick={() => {
-                                setActiveChatroomId(sub.id)
-                                setActiveTab('chatrooms')
-                                setChatMenuOpen(false)
-                              }}
+                              className={`tab-dropdown-item ${isSelected ? 'selected' : ''} ${sub.can_access === false ? 'locked' : ''}`}
+                              onClick={() => handleSelectChatroom(sub)}
                             >
                               <span className="tab-dropdown-name">
                                 {groupTag && (
@@ -619,6 +686,7 @@ export default function AssignmentRoomPage() {
                                   />
                                 )}
                                 # {sub.name}
+                                {sub.can_access === false && <span className="tab-dropdown-lock"> 🔒</span>}
                               </span>
                             </button>
                           )
@@ -717,6 +785,7 @@ export default function AssignmentRoomPage() {
             tasks={tasks}
             onTasksChange={setTasks}
             onMessagePosted={handleMessagePosted}
+            onAccessDenied={handleChatroomAccessDenied}
           />
         )}
 
@@ -817,6 +886,63 @@ export default function AssignmentRoomPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {isLeaveOpen && (
+        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-assignment-title" onMouseDown={(e) => e.stopPropagation()}>
+            <button type="button" className="close-button" onClick={() => !leaving && closeLeaveModal} aria-label="Close">
+              <CloseIcon />
+            </button>
+            <span className="modal-icon">
+              <CloseIcon />
+            </span>
+            <h2 id="leave-assignment-title">{leaveError ? "You can't leave yet" : 'Leave this assignment?'}</h2>
+            {leaveError ? (
+              <p>{leaveError}</p>
+            ) : (
+              <p>
+                You will be removed from <strong>{assignment.title}</strong>. Tasks assigned to you will become Unassigned until a leader reassigns them.
+              </p>
+            )}
+            <div className="modal-actions">
+              <button type="button" className="secondary-button" disabled={leaving} onClick={closeLeaveModal}>
+                {leaveError ? 'OK' : 'Cancel'}
+              </button>
+              {!leaveError && (
+                <button type="button" className="danger-button" disabled={leaving} onClick={handleLeaveAssignment}>
+                  {leaving ? 'Leaving...' : 'Leave assignment'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {accessPopup && (
+        <div className="modal-backdrop" onMouseDown={() => setAccessPopup('')}>
+          <div
+            className="modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="chat-access-title"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <button type="button" className="close-button" onClick={() => setAccessPopup('')} aria-label="Close">
+              <CloseIcon />
+            </button>
+            <span className="modal-icon">
+              <CloseIcon />
+            </span>
+            <h2 id="chat-access-title">You are not allowed in this chatroom</h2>
+            <p>{accessPopup}</p>
+            <div className="modal-actions">
+              <button type="button" className="primary-button" onClick={() => setAccessPopup('')}>
+                OK
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

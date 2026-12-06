@@ -4951,3 +4951,11 @@ h1 {
   border-radius: 12px;
   display: block;
 }
+/* Chatrooms the member is not allowed to enter (shown, but locked) */
+.tab-dropdown-item.locked {
+  opacity: 0.6;
+}
+.tab-dropdown-lock {
+  margin-left: 4px;
+  font-size: 0.85em;
+}

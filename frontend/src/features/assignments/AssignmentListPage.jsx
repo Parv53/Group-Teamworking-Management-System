@@ -22,6 +22,11 @@ export default function AssignmentListPage() {
   const [newCode, setNewCode] = useState('')
   const [submittingSubject, setSubmittingSubject] = useState(false)
 
+  // Leave subject modal
+  const [isLeaveOpen, setIsLeaveOpen] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const [leaveError, setLeaveError] = useState('')
+
   // Add Assignment modal
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -73,6 +78,29 @@ export default function AssignmentListPage() {
 
   const closeSubject = () => {
     setSearchParams({})
+  }
+
+  const closeLeaveModal = () => {
+    setIsLeaveOpen(false)
+    setLeaveError('')
+  }
+
+  const leaveSubject = async () => {
+    if (!selectedSubject || leaving) return
+    setLeaving(true)
+    setLeaveError('')
+    try {
+      await api(`/assignments/subjects/${selectedSubject.id}/leave`, { method: 'POST' })
+      setSubjects((current) => current.filter((s) => s.id !== selectedSubject.id))
+      setAssignments([])
+      setIsLeaveOpen(false)
+      setSearchParams({})
+    } catch (err) {
+      // e.g. "crown someone else first" - shown inside the popup
+      setLeaveError(err.message || 'Could not leave this subject.')
+    } finally {
+      setLeaving(false)
+    }
   }
 
   const addSubject = async (event) => {
@@ -150,6 +178,14 @@ export default function AssignmentListPage() {
             <div className="summary">
               <strong>{assignments.length}</strong>
               <span>{assignments.length === 1 ? 'assignment' : 'assignments'}</span>
+              <button
+                type="button"
+                className="secondary-button"
+                style={{ marginTop: 12 }}
+                onClick={() => setIsLeaveOpen(true)}
+              >
+                Leave subject
+              </button>
             </div>
           </div>
 
@@ -283,6 +319,37 @@ export default function AssignmentListPage() {
             <span className="fab-label">Add subject</span>
           </button>
         </section>
+      )}
+
+      {isLeaveOpen && (
+        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-subject-title" onMouseDown={(e) => e.stopPropagation()}>
+            <button type="button" className="close-button" onClick={() => !leaving && closeLeaveModal} aria-label="Close">
+              <CloseIcon />
+            </button>
+            <span className="modal-icon">
+              <CloseIcon />
+            </span>
+            <h2 id="leave-subject-title">{leaveError ? "You can't leave yet" : 'Leave this subject?'}</h2>
+            {leaveError ? (
+              <p>{leaveError}</p>
+            ) : (
+              <p>
+                You will be removed from every assignment in <strong>{selectedSubject?.name}</strong> and the subject will disappear from your list. Tasks assigned to you will become Unassigned until a leader reassigns them.
+              </p>
+            )}
+            <div className="modal-actions">
+              <button type="button" className="secondary-button" disabled={leaving} onClick={closeLeaveModal}>
+                {leaveError ? 'OK' : 'Cancel'}
+              </button>
+              {!leaveError && (
+                <button type="button" className="danger-button" disabled={leaving} onClick={leaveSubject}>
+                  {leaving ? 'Leaving...' : 'Leave subject'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {isSubjectModalOpen && (

@@ -55,6 +55,7 @@ export default function ChatroomPanel({
   tasks = [],
   onTasksChange,
   onMessagePosted,
+  onAccessDenied,
 }) {
   const { profile } = useAuth()
   const [messages, setMessages] = useState([])
@@ -97,6 +98,12 @@ export default function ChatroomPanel({
 
   const chatroomId = activeChatroom?.id
 
+  // Keep the latest callback in a ref so polling does not restart on every parent re-render.
+  const onAccessDeniedRef = useRef(onAccessDenied)
+  useEffect(() => {
+    onAccessDeniedRef.current = onAccessDenied
+  }, [onAccessDenied])
+
   const matchingTag = useMemo(() => {
     if (!activeChatroom?.name) return null
     const lower = activeChatroom.name.trim().toLowerCase()
@@ -124,7 +131,13 @@ export default function ChatroomPanel({
       const data = await api(`/submodules/${chatroomId}/messages`)
       setMessages(data.messages || [])
     } catch (err) {
-      console.error(err)
+      if (err.status === 403) {
+        // Tag changed (or no access): leave this chatroom and tell the user.
+        setMessages([])
+        onAccessDeniedRef.current?.(err.message)
+      } else {
+        console.error(err)
+      }
     } finally {
       setLoading(false)
     }
@@ -203,7 +216,8 @@ export default function ChatroomPanel({
       onMessagePosted?.(chatroomId, message)
       return message
     } catch (err) {
-      console.error(err)
+      if (err.status === 403) onAccessDeniedRef.current?.(err.message)
+      else console.error(err)
       return null
     } finally {
       setSending(false)

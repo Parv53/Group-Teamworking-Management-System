@@ -1,8 +1,10 @@
 import { supabase } from '../config/supabase.js'
 import { newId, readDb, writeDb } from '../config/localStore.js'
+import { findMyMember, getMyAssignmentIds, getMembership, httpError } from './access.js'
 import {
   notifyAssignmentDueSoonIfNeeded,
-  notifyMemberJoined,
+  notifyLeftAssignment,
+  notifyLeftSubject,
 } from './notifications.service.js'
 
 const COLORS = ['coral', 'blue', 'violet', 'green']
@@ -21,7 +23,8 @@ function toInitials(name) {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
 
-export async function listSubjects(userId) {
+export async function listSubjects(user) {
+  const userId = user?.id
   if (!supabase) {
     const db = readDb()
     return db.subjects.map((subject) => {
@@ -35,16 +38,37 @@ export async function listSubjects(userId) {
     })
   }
 
+  // A user only sees subjects they created, or that contain a room they belong to.
+  const myAssignmentIds = await getMyAssignmentIds(user)
+  let myAssignments = []
+  if (myAssignmentIds.length > 0) {
+    const { data, error: asgErr } = await supabase
+      .from('assignments')
+      .select('id, status, subject_id')
+      .in('id', myAssignmentIds)
+    if (asgErr) throw asgErr
+    myAssignments = data || []
+  }
+
+  const subjectIds = [...new Set(myAssignments.map((a) => a.subject_id).filter(Boolean))]
+  const orParts = [`owner_id.eq.${userId}`]
+  if (subjectIds.length > 0) orParts.push(`id.in.(${subjectIds.join(',')})`)
+
   const { data: subjects, error } = await supabase
     .from('subjects')
-    .select('*, assignments(id, status)')
+    .select('*')
+    .or(orParts.join(','))
     .order('created_at', { ascending: true })
   if (error) throw error
-  return (subjects || []).map((s) => ({
-    ...s,
-    assignments_count: s.assignments?.length || 0,
-    dueSoon: (s.assignments || []).filter((a) => a.status !== 'Completed').length,
-  }))
+
+  return (subjects || []).map((s) => {
+    const mine = myAssignments.filter((a) => a.subject_id === s.id)
+    return {
+      ...s,
+      assignments_count: mine.length,
+      dueSoon: mine.filter((a) => a.status !== 'Completed').length,
+    }
+  })
 }
 
 export async function createSubject(userId, { name, code }) {
@@ -83,7 +107,8 @@ export async function createSubject(userId, { name, code }) {
   return { ...data, assignments_count: 0, dueSoon: 0 }
 }
 
-export async function listAssignments(userId, { subjectId } = {}) {
+export async function listAssignments(user, { subjectId } = {}) {
+  const userId = user?.id
   if (!supabase) {
     const db = readDb()
     let items = db.assignments
@@ -109,16 +134,21 @@ export async function listAssignments(userId, { subjectId } = {}) {
     })
   }
 
+  // Only rooms the caller is a member of.
+  const myAssignmentIds = await getMyAssignmentIds(user)
+  if (myAssignmentIds.length === 0) return []
+
   let query = supabase
     .from('assignments')
     .select('*, subjects(name, code), members(*), tasks(id, status)')
+    .in('id', myAssignmentIds)
     .order('created_at', { ascending: true })
   if (subjectId) query = query.eq('subject_id', subjectId)
 
   const { data, error } = await query
   if (error) throw error
   return (data || []).map((a) => {
-    const myMember = (a.members || []).find((m) => m.user_id === userId)
+    const myMember = findMyMember(a.members, user)
     return {
       ...a,
       due: a.due_label || formatDueLabel(a.due_date, a.status),
@@ -132,7 +162,9 @@ export async function listAssignments(userId, { subjectId } = {}) {
   })
 }
 
-export async function getAssignmentById(userId, assignmentId) {
+export async function getAssignmentById(userOrId, assignmentId) {
+  const user = typeof userOrId === 'object' && userOrId ? userOrId : { id: userOrId }
+  const userId = user.id
   if (!supabase) {
     const db = readDb()
     const assignment = db.assignments.find((a) => a.id === assignmentId)
@@ -164,7 +196,7 @@ export async function getAssignmentById(userId, assignmentId) {
     err.status = 404
     throw err
   }
-  const myMember = (data.members || []).find((m) => m.user_id === userId)
+  const myMember = findMyMember(data.members, user)
   return {
     ...data,
     due: data.due_label || formatDueLabel(data.due_date, data.status),
@@ -218,7 +250,7 @@ export async function createAssignment(user, { subject_id, title, description, d
     })
     writeDb(db)
     await notifyAssignmentDueSoonIfNeeded({ assignment }).catch(console.error)
-    return getAssignmentById(user.id, assignmentId)
+    return getAssignmentById(user, assignmentId)
   }
 
   const { data, error } = await supabase
@@ -254,10 +286,10 @@ export async function createAssignment(user, { subject_id, title, description, d
 
   await notifyAssignmentDueSoonIfNeeded({ assignment: data }).catch(console.error)
 
-  return getAssignmentById(user.id, data.id)
+  return getAssignmentById(user, data.id)
 }
 
-export async function updateAssignment(userId, assignmentId, updates) {
+export async function updateAssignment(userOrId, assignmentId, updates) {
   if (!supabase) {
     const db = readDb()
     const idx = db.assignments.findIndex((a) => a.id === assignmentId)
@@ -286,7 +318,7 @@ export async function updateAssignment(userId, assignmentId, updates) {
     if (updated.due_date !== current.due_date || (wasDone && isNowActive)) {
       await notifyAssignmentDueSoonIfNeeded({ assignment: updated, force: true }).catch(console.error)
     }
-    return getAssignmentById(userId, assignmentId)
+    return getAssignmentById(userOrId, assignmentId)
   }
 
   const { data: previous } = await supabase
@@ -317,7 +349,7 @@ export async function updateAssignment(userId, assignmentId, updates) {
     }
   }
 
-  return getAssignmentById(userId, assignmentId)
+  return getAssignmentById(userOrId, assignmentId)
 }
 
 export async function deleteAssignment(userId, assignmentId) {
@@ -419,7 +451,7 @@ export async function joinAssignment(user, assignmentId) {
         exists.user_id = user.id
         writeDb(db)
       }
-      return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: true }
+      return { assignment: await getAssignmentById(user, assignmentId), alreadyMember: true }
     }
     db.members.push({
       id: newId('mem'),
@@ -431,16 +463,11 @@ export async function joinAssignment(user, assignmentId) {
       role: 'Member',
     })
     writeDb(db)
-    await notifyMemberJoined({
-      assignmentId,
-      joinedUserId: user.id,
-      joinedName: fullName,
-    }).catch(console.error)
     await notifyAssignmentDueSoonIfNeeded({ assignment }).catch(console.error)
-    return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: false }
+    return { assignment: await getAssignmentById(user, assignmentId), alreadyMember: false }
   }
 
-  const assignment = await getAssignmentById(user.id, assignmentId)
+  const assignment = await getAssignmentById(user, assignmentId)
   const exists = (assignment.members || []).find(
     (m) => m.user_id === user.id || (userEmail && m.email?.toLowerCase() === userEmail),
   )
@@ -457,13 +484,167 @@ export async function joinAssignment(user, assignmentId) {
     role: 'Member',
   })
   if (error) throw error
-
-  await notifyMemberJoined({
-    assignmentId,
-    joinedUserId: user.id,
-    joinedName: fullName,
-  }).catch(console.error)
   await notifyAssignmentDueSoonIfNeeded({ assignment }).catch(console.error)
 
-  return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: false }
+  return { assignment: await getAssignmentById(user, assignmentId), alreadyMember: false }
+}
+
+
+// ---------------------------------------------------------------------------
+// Leaving an assignment / a subject
+// ---------------------------------------------------------------------------
+
+// A crown holder cannot leave while they are the last crown (or the only member).
+function leaveBlockReason(assignment, members, me) {
+  if (members.length <= 1) {
+    return {
+      code: 'ONLY_MEMBER',
+      message: `You are the only member of "${assignment.title}". Invite and crown someone else first, or delete the assignment instead.`,
+    }
+  }
+  if (me.role === 'Leader' && members.filter((m) => m.role === 'Leader').length <= 1) {
+    return {
+      code: 'LAST_CROWN',
+      message: `You are the only crown holder in "${assignment.title}". Please crown another member in order to leave.`,
+    }
+  }
+  return null
+}
+
+function sameName(a, b) {
+  return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+}
+
+// Removes the member row and sets their tasks to "Unassigned" until a leader reassigns them.
+async function removeMemberFromAssignment(assignmentId, me) {
+  const { error } = await supabase.from('members').delete().eq('id', me.id)
+  if (error) throw error
+
+  const { data: tasks, error: taskErr } = await supabase
+    .from('tasks')
+    .select('id, assignee_name')
+    .eq('assignment_id', assignmentId)
+  if (taskErr) throw taskErr
+  const ids = (tasks || []).filter((t) => sameName(t.assignee_name, me.name)).map((t) => t.id)
+  if (ids.length > 0) {
+    const { error: updErr } = await supabase.from('tasks').update({ assignee_name: 'Unassigned' }).in('id', ids)
+    if (updErr) throw updErr
+  }
+}
+
+function displayNameOf(user, fallback) {
+  return user.user_metadata?.full_name || fallback || user.email?.split('@')[0] || 'A member'
+}
+
+export async function leaveAssignment(user, assignmentId) {
+  const { assignment, members, me } = await getMembership(user, assignmentId)
+
+  const blocked = leaveBlockReason(assignment, members, me)
+  if (blocked) {
+    const err = httpError(400, blocked.message)
+    err.code = blocked.code
+    throw err
+  }
+
+  await removeMemberFromAssignment(assignmentId, me)
+  await notifyLeftAssignment({
+    assignment,
+    leaverId: user.id,
+    leaverName: displayNameOf(user, me.name),
+  }).catch(console.error)
+
+  return { ok: true, subject_id: assignment.subject_id }
+}
+
+export async function leaveSubject(user, subjectId) {
+  const { data: subject, error: subjErr } = await supabase
+    .from('subjects')
+    .select('*')
+    .eq('id', subjectId)
+    .maybeSingle()
+  if (subjErr) throw subjErr
+  if (!subject) throw httpError(404, 'Subject not found')
+
+  const myIds = new Set(await getMyAssignmentIds(user))
+  const { data: assignmentRows, error: asgErr } = await supabase
+    .from('assignments')
+    .select('id, title, subject_id')
+    .eq('subject_id', subjectId)
+  if (asgErr) throw asgErr
+  const allAssignments = assignmentRows || []
+  const mine = allAssignments.filter((a) => myIds.has(a.id))
+  const isOwner = subject.owner_id === user.id
+
+  if (mine.length === 0 && !isOwner) throw httpError(404, 'You are not part of this subject')
+
+  const { data: memberRows, error: memErr } = allAssignments.length
+    ? await supabase.from('members').select('*').in('assignment_id', allAssignments.map((a) => a.id))
+    : { data: [], error: null }
+  if (memErr) throw memErr
+  const membersOf = (assignmentId) => (memberRows || []).filter((m) => m.assignment_id === assignmentId)
+
+  // Block the whole leave if the person is the last crown / only member of any of their rooms.
+  const onlyMemberRooms = []
+  const lastCrownRooms = []
+  for (const assignment of mine) {
+    const members = membersOf(assignment.id)
+    const me = findMyMember(members, user)
+    const blocked = me && leaveBlockReason(assignment, members, me)
+    if (blocked?.code === 'ONLY_MEMBER') onlyMemberRooms.push(assignment.title)
+    else if (blocked?.code === 'LAST_CROWN') lastCrownRooms.push(assignment.title)
+  }
+  if (onlyMemberRooms.length > 0) {
+    const err = httpError(
+      400,
+      `You are the only member of: ${onlyMemberRooms.join(', ')}. Invite and crown someone else first, or delete the assignment.`,
+    )
+    err.code = 'ONLY_MEMBER'
+    throw err
+  }
+  if (lastCrownRooms.length > 0) {
+    const err = httpError(
+      400,
+      `You are the only crown holder in: ${lastCrownRooms.join(', ')}. Please crown another member in each of these assignments in order to leave this subject.`,
+    )
+    err.code = 'LAST_CROWN'
+    throw err
+  }
+
+  // Leave every room of this subject.
+  const removedMemberIds = new Set()
+  let leaverName = displayNameOf(user)
+  for (const assignment of mine) {
+    const me = findMyMember(membersOf(assignment.id), user)
+    if (!me) continue
+    if (leaverName === displayNameOf(user) && !user.user_metadata?.full_name && me.name) leaverName = me.name
+    await removeMemberFromAssignment(assignment.id, me)
+    removedMemberIds.add(me.id)
+  }
+
+  if (mine.length > 0) {
+    await notifyLeftSubject({
+      subject,
+      assignmentIds: mine.map((a) => a.id),
+      leaverId: user.id,
+      leaverName,
+    }).catch(console.error)
+  }
+
+  // The leaver must not keep seeing the subject through ownership.
+  if (isOwner) {
+    if (allAssignments.length === 0) {
+      await supabase.from('subjects').delete().eq('id', subjectId)
+    } else {
+      const remaining = (memberRows || []).filter((m) => !removedMemberIds.has(m.id) && m.user_id !== user.id)
+      const nextOwner =
+        remaining.find((m) => m.role === 'Leader' && m.user_id) || remaining.find((m) => m.user_id) || null
+      const { error } = await supabase
+        .from('subjects')
+        .update({ owner_id: nextOwner?.user_id || null })
+        .eq('id', subjectId)
+      if (error) throw error
+    }
+  }
+
+  return { ok: true }
 }

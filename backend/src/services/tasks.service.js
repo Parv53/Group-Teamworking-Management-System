@@ -80,6 +80,16 @@ async function getAssignmentAccess(user, assignmentId) {
   return { assignment, members: memberList, me, isAdmin, callerNames: buildCallerNames(me) }
 }
 
+// Every task must belong to a group or a member ("Unassigned" is no longer allowed).
+function assertHasAssignee(name) {
+  const value = String(name || '').trim()
+  if (!value || value.toLowerCase() === 'unassigned') {
+    const err = new Error('Please choose who this task is assigned to.')
+    err.status = 400
+    throw err
+  }
+}
+
 function isOwnTask(task, callerNames) {
   const assignee = String(task?.assignee_name || '').trim().toLowerCase()
   return Boolean(assignee && assignee !== 'unassigned' && callerNames.has(assignee))
@@ -109,6 +119,8 @@ export async function createTask(user, { assignment_id, title, assignee_name, du
     err.status = 400
     throw err
   }
+
+  assertHasAssignee(assignee_name)
 
   const chosenStatus = status && VALID_STATUSES.has(status) ? status : 'To do'
 
@@ -160,7 +172,8 @@ export async function updateTask(user, taskId, updates) {
   }
 
   if (updates.assignee_name !== undefined) {
-    payload.assignee_name = String(updates.assignee_name).trim() || 'Unassigned'
+    assertHasAssignee(updates.assignee_name)
+    payload.assignee_name = String(updates.assignee_name).trim()
   }
 
   if (updates.status !== undefined) {

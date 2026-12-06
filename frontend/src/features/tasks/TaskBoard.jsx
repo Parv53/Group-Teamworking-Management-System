@@ -71,7 +71,7 @@ export default function TaskBoard({
   const [isFormModalOpen, setIsFormModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
   const [title, setTitle] = useState('')
-  const [assignedTarget, setAssignedTarget] = useState('unassigned')
+  const [assignedTarget, setAssignedTarget] = useState('')
   const [groupMemberName, setGroupMemberName] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [status, setStatus] = useState('To do')
@@ -214,7 +214,7 @@ export default function TaskBoard({
   const openAddModal = (initialStatus = 'To do') => {
     setEditingTask(null)
     setTitle('')
-    setAssignedTarget('unassigned')
+    setAssignedTarget('')
     setGroupMemberName('')
     setDueDate('')
     setStatus(initialStatus)
@@ -228,7 +228,7 @@ export default function TaskBoard({
     setTitle(task.title || '')
     const rawName = task.assignee_name?.trim() || 'Unassigned'
     if (!rawName || rawName === 'Unassigned') {
-      setAssignedTarget('unassigned')
+      setAssignedTarget('')
       setGroupMemberName('')
     } else if (hasGroups) {
       const lower = rawName.toLowerCase()
@@ -261,15 +261,14 @@ export default function TaskBoard({
   }
 
   const resolveAssigneeName = () => {
-    if (assignedTarget === 'unassigned') return 'Unassigned'
     if (assignedTarget.startsWith('member:')) {
-      return assignedTarget.slice('member:'.length) || 'Unassigned'
+      return assignedTarget.slice('member:'.length)
     }
     if (assignedTarget.startsWith('group:')) {
       if (groupMemberName) return groupMemberName
-      return selectedGroup?.name || 'Unassigned'
+      return selectedGroup?.name || ''
     }
-    return 'Unassigned'
+    return ''
   }
 
   const handleFormSubmit = async (e) => {
@@ -283,6 +282,10 @@ export default function TaskBoard({
     }
 
     const assigneeName = resolveAssigneeName()
+    if (!assigneeName) {
+      setFormError('Please choose who this task is assigned to.')
+      return
+    }
 
     setFormError('')
     setBoardError('')
@@ -619,7 +622,7 @@ export default function TaskBoard({
             <p>
               {editingTask
                 ? 'Update the task title, assigned member, due date, or status.'
-                : 'Create a milestone and assign it to anyone in the group or leave it unassigned.'}
+                : 'Create a milestone and assign it to a group or a member.'}
             </p>
 
             <label>
@@ -636,13 +639,16 @@ export default function TaskBoard({
             <label>
               Assigned to
               <select
+                required
                 value={assignedTarget}
                 onChange={(e) => {
                   setAssignedTarget(e.target.value)
                   setGroupMemberName('')
                 }}
               >
-                <option value="unassigned">Unassigned</option>
+                <option value="" disabled>
+                  Select a group or member
+                </option>
                 {!hasGroups ? (
                   uniqueMembers.map((m) => (
                     <option key={m.id || m.name} value={`member:${m.name}`}>

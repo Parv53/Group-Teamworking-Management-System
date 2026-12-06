@@ -182,24 +182,6 @@ export async function createNotifications(items, { deduplicate = false } = {}) {
   return data || []
 }
 
-export async function notifyMemberJoined({ assignmentId, joinedUserId, joinedName }) {
-  const ctx = await resolveAssignmentContext(assignmentId)
-  if (!ctx) return
-
-  const targets = ctx.leaderUserIds.filter((uid) => uid !== joinedUserId)
-  if (targets.length === 0) return
-
-  const displayName = joinedName || 'A student'
-  await createNotifications(
-    targets.map((uid) => ({
-      user_id: uid,
-      title: 'New member joined',
-      message: `${displayName} entered ${ctx.assignment.title}.`,
-      link: `/assignments/${assignmentId}?tab=members`,
-    })),
-  )
-}
-
 export async function notifyTaskAssigned({ task, assignerUser }) {
   if (!task?.assignment_id) return
   if (!task.assignee_name || task.assignee_name === 'Unassigned') return
@@ -234,37 +216,28 @@ export async function notifyTaskAssigned({ task, assignerUser }) {
   ])
 }
 
+// Notification 2: tell the person a task is assigned to when it is due in less than 24 hours.
+// Tasks with no specific person (unassigned, or assigned to a whole group) notify nobody.
 export async function notifyTaskDueSoonIfNeeded({ task, force = false, now = new Date() }) {
   if (!task?.due_date || task.status === 'Done') return []
   if (!isDueWithin24Hours(task.due_date, now)) return []
+  if (!task.assignee_name || task.assignee_name.trim().toLowerCase() === 'unassigned') return []
 
   const ctx = await resolveAssignmentContext(task.assignment_id)
   if (!ctx) return []
 
-  const isUnassigned = !task.assignee_name || task.assignee_name === 'Unassigned'
-  let targetUserIds = []
-
-  if (isUnassigned) {
-    targetUserIds = ctx.leaderUserIds
-  } else {
-    const assigneeId = ctx.resolveUserIdByName(task.assignee_name)
-    targetUserIds = assigneeId ? [assigneeId] : ctx.leaderUserIds
-  }
-
-  if (targetUserIds.length === 0) return []
-
-  const title = isUnassigned ? 'Unassigned task due in 24h' : 'Task due within 24 hours'
-  const message = isUnassigned
-    ? `Unassigned task "${task.title}" in ${ctx.assignment.title} is due within 24 hours (${task.due_date}).`
-    : `Your task "${task.title}" in ${ctx.assignment.title} is due within 24 hours (${task.due_date}).`
+  const assigneeId = ctx.resolveUserIdByName(task.assignee_name)
+  if (!assigneeId) return []
 
   return createNotifications(
-    targetUserIds.map((uid) => ({
-      user_id: uid,
-      title,
-      message,
-      link: `/assignments/${task.assignment_id}?tab=tasks&task=${task.id}`,
-    })),
+    [
+      {
+        user_id: assigneeId,
+        title: 'Task due within 24 hours',
+        message: `Your task "${task.title}" in ${ctx.assignment.title} is due within 24 hours (${task.due_date}).`,
+        link: `/assignments/${task.assignment_id}?tab=tasks&task=${task.id}`,
+      },
+    ],
     { deduplicate: !force },
   )
 }
@@ -285,6 +258,54 @@ export async function notifyAssignmentDueSoonIfNeeded({ assignment, force = fals
       link: `/assignments/${assignment.id}`,
     })),
     { deduplicate: !force },
+  )
+}
+
+// Crown holders (Leader) of the given assignments, as user ids. Only real Leaders count.
+async function getLeaderUserIds(assignmentIds) {
+  if (!supabase || !assignmentIds?.length) return new Set()
+  const { data: leaders } = await supabase
+    .from('members')
+    .select('user_id, email')
+    .in('assignment_id', assignmentIds)
+    .eq('role', 'Leader')
+
+  const ids = new Set()
+  const emails = []
+  for (const m of leaders || []) {
+    if (m.user_id) ids.add(m.user_id)
+    else if (m.email) emails.push(m.email.trim().toLowerCase())
+  }
+  if (emails.length > 0) {
+    const { data: profiles } = await supabase.from('profiles').select('id, email').in('email', emails)
+    for (const p of profiles || []) ids.add(p.id)
+  }
+  return ids
+}
+
+// Notification 4: tell the leaders someone left an assignment.
+export async function notifyLeftAssignment({ assignment, leaverId, leaverName }) {
+  const leaderIds = [...(await getLeaderUserIds([assignment.id]))].filter((id) => id !== leaverId)
+  return createNotifications(
+    leaderIds.map((uid) => ({
+      user_id: uid,
+      title: 'Member left assignment',
+      message: `${leaverName || 'A member'} left ${assignment.title}.`,
+      link: `/assignments/${assignment.id}?tab=members`,
+    })),
+  )
+}
+
+// Notification 5: tell the leaders (of the rooms the person was in) someone left the subject.
+export async function notifyLeftSubject({ subject, assignmentIds, leaverId, leaverName }) {
+  const leaderIds = [...(await getLeaderUserIds(assignmentIds))].filter((id) => id !== leaverId)
+  return createNotifications(
+    leaderIds.map((uid) => ({
+      user_id: uid,
+      title: 'Member left subject',
+      message: `${leaverName || 'A member'} left the subject ${subject.name}.`,
+      link: `/assignments?subjectId=${subject.id}`,
+    })),
   )
 }
 

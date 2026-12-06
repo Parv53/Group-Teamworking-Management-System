@@ -14,13 +14,16 @@ import {
 
 function getNotificationMeta(item) {
   const title = (item?.title || '').toLowerCase()
-  if (title.includes('member')) {
-    return { kind: 'member', label: 'Team', Icon: UsersIcon }
+  if (title.includes('left subject')) {
+    return { kind: 'member', label: 'Left subject', Icon: UsersIcon }
+  }
+  if (title.includes('left assignment')) {
+    return { kind: 'member', label: 'Left assignment', Icon: UsersIcon }
   }
   if (title.includes('project due')) {
     return { kind: 'project', label: 'Project deadline', Icon: CalendarIcon }
   }
-  if (title.includes('24')) {
+  if (title.includes('task due')) {
     return { kind: 'due', label: 'Task deadline', Icon: ClockIcon }
   }
   if (title.includes('assigned')) {
