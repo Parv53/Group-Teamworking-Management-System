@@ -21,7 +21,31 @@ import {
   getLocalDateKey,
   parseSticker,
 } from './chatUtils.js'
+import { fetchGiphyGifs, hasGiphyApiKey } from '@/shared/giphy.js'
 import SpinWheelModal from './SpinWheelModal.jsx'
+
+function parseGiphyMedia(content) {
+  const parsed = parseSticker(content)
+  if (parsed) return parsed
+
+  const raw = String(content || '').trim()
+  for (const prefix of ['[giphy:', '[giphy-sticker:']) {
+    if (raw.startsWith(prefix) && raw.endsWith(']')) {
+      const inner = raw.slice(prefix.length, -1)
+      const pipeIdx = inner.indexOf('|')
+      const encodedUrl = pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner
+      const encodedTitle = pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : ''
+      try {
+        const url = decodeURIComponent(encodedUrl)
+        const title = decodeURIComponent(encodedTitle) || 'GIF'
+        if (url) return { type: 'giphy', url, title, label: title }
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
+}
 
 export default function ChatroomPanel({
   assignmentId,
@@ -53,9 +77,13 @@ export default function ChatroomPanel({
   const [summaryError, setSummaryError] = useState('')
   const [summaryCopied, setSummaryCopied] = useState(false)
 
-  // Emoji & Sticker picker
+  // Emoji & GIF picker
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [pickerTab, setPickerTab] = useState('emojis') // 'emojis' | 'stickers'
+  const [pickerTab, setPickerTab] = useState('emojis') // 'emojis' | 'gifs'
+  const [gifQuery, setGifQuery] = useState('')
+  const [giphyGifs, setGiphyGifs] = useState([])
+  const [gifsLoading, setGifsLoading] = useState(false)
+  const [gifsError, setGifsError] = useState('')
 
   const bottomRef = useRef(null)
   const inputRef = useRef(null)
@@ -182,6 +210,42 @@ export default function ChatroomPanel({
     }
   }
 
+  useEffect(() => {
+    if (!pickerOpen || pickerTab !== 'gifs') return undefined
+
+    if (!hasGiphyApiKey()) {
+      setGifsError('Add VITE_GIPHY_API_KEY in frontend/.env to load GIPHY GIFs.')
+      setGiphyGifs([])
+      return undefined
+    }
+
+    let cancelled = false
+    setGifsLoading(true)
+    setGifsError('')
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await fetchGiphyGifs(gifQuery, 24)
+        if (!cancelled) {
+          setGiphyGifs(results)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setGifsError(err.message || 'Could not load GIPHY GIFs.')
+        }
+      } finally {
+        if (!cancelled) {
+          setGifsLoading(false)
+        }
+      }
+    }, gifQuery.trim() ? 350 : 0)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [pickerOpen, pickerTab, gifQuery])
+
   const sendMessage = async (e) => {
     e.preventDefault()
     if (!draft.trim() || sending || !chatroomId) return
@@ -210,9 +274,16 @@ export default function ChatroomPanel({
     }
   }
 
-  const sendSticker = async (sticker) => {
+  const sendGif = async (gif) => {
     setPickerOpen(false)
-    await postChatContent(`[sticker:${sticker.id}]`)
+    if (gif.url) {
+      const payload = `[giphy:${encodeURIComponent(gif.url)}|${encodeURIComponent(
+        gif.title || 'GIF',
+      )}]`
+      await postChatContent(payload)
+      return
+    }
+    await postChatContent(`[sticker:${gif.id}]`)
   }
 
   const searchResults = useMemo(() => {
@@ -255,17 +326,52 @@ export default function ChatroomPanel({
     }
   }
 
+  const getContributorStats = (summary) => {
+    const rawParticipants = Array.isArray(summary?.participants) ? summary.participants : []
+    let list = rawParticipants
+      .filter((p) => p && p.name && Number(p.count) > 0)
+      .map((p) => ({
+        name: String(p.name).trim(),
+        count: Number(p.count),
+      }))
+
+    if (list.length === 0 && Array.isArray(messages) && messages.length > 0) {
+      const counts = new Map()
+      for (const msg of messages) {
+        const content = String(msg.content || '')
+        if (
+          content.startsWith('🎡 Spin the Wheel:') ||
+          content.startsWith('✨ AI Summary')
+        ) {
+          continue
+        }
+        const sender = (msg.sender_name || 'Member').trim()
+        counts.set(sender, (counts.get(sender) || 0) + 1)
+      }
+      list = Array.from(counts.entries()).map(([name, count]) => ({ name, count }))
+    }
+
+    list.sort((a, b) => b.count - a.count)
+    const total = list.reduce((sum, item) => sum + item.count, 0)
+
+    return list.map((item) => ({
+      ...item,
+      percentage: total > 0 ? Math.round((item.count / total) * 100) : 0,
+    }))
+  }
+
   const formatSummaryPlainText = (summary) => {
     if (!summary) return ''
     const lines = [`AI Summary for #${activeChatroom?.name || 'Chatroom'}`, '', summary.overview]
-    if (summary.highlights?.length) {
-      lines.push('', 'Key Highlights:', ...summary.highlights.map((h) => `• ${h}`))
-    }
-    if (summary.actionItems?.length) {
-      lines.push('', 'Action Items:', ...summary.actionItems.map((a) => `• ${a}`))
-    }
-    if (summary.openQuestions?.length) {
-      lines.push('', 'Open Questions:', ...summary.openQuestions.map((q) => `• ${q}`))
+    const contributors = getContributorStats(summary)
+    if (contributors.length > 0) {
+      lines.push(
+        '',
+        'Contributions:',
+        ...contributors.map(
+          (c) => `• ${c.name}: ${c.count} ${c.count === 1 ? 'message' : 'messages'} (${c.percentage}%)`,
+        ),
+      )
     }
     return lines.join('\n')
   }
@@ -283,15 +389,7 @@ export default function ChatroomPanel({
 
   const handlePostSummaryToChat = async () => {
     if (!summaryData || sending) return
-    const compact = [
-      `✨ AI Summary (#${activeChatroom?.name}): ${summaryData.overview}`,
-      summaryData.actionItems?.length
-        ? `Action items: ${summaryData.actionItems.slice(0, 3).join(' | ')}`
-        : '',
-    ]
-      .filter(Boolean)
-      .join(' — ')
-    await postChatContent(compact)
+    await postChatContent(`✨ AI Summary (#${activeChatroom?.name}): ${summaryData.overview}`)
     setIsSummaryOpen(false)
   }
 
@@ -482,7 +580,7 @@ export default function ChatroomPanel({
             const dateKey = getLocalDateKey(msg.created_at)
             const showDateDivider = dateKey !== lastDateKey
             lastDateKey = dateKey
-            const sticker = parseSticker(msg.content)
+            const sticker = parseGiphyMedia(msg.content)
             const isSearchMatch = searchQuery.trim() && matchedIdSet.has(msg.id)
             const isPulsing = highlightedMsgId === msg.id
             const isWheelAnnouncement = String(msg.content || '').startsWith('🎡 Spin the Wheel:')
@@ -520,17 +618,27 @@ export default function ChatroomPanel({
                         <span>{timeStr}</span>
                       </div>
                       {sticker ? (
-                        <div
-                          className="chat-sticker-card"
-                          style={{
-                            background: sticker.bg,
-                            borderColor: sticker.border,
-                            color: sticker.color,
-                          }}
-                        >
-                          <span className="chat-sticker-emoji">{sticker.emoji}</span>
-                          <span className="chat-sticker-label">{sticker.label}</span>
-                        </div>
+                        sticker.type === 'giphy' ? (
+                          <div className="chat-giphy-sticker">
+                            <img
+                              src={sticker.url}
+                              alt={sticker.title || 'GIF'}
+                              loading="lazy"
+                            />
+                          </div>
+                        ) : (
+                          <div
+                            className="chat-sticker-card"
+                            style={{
+                              background: sticker.bg,
+                              borderColor: sticker.border,
+                              color: sticker.color,
+                            }}
+                          >
+                            <span className="chat-sticker-emoji">{sticker.emoji}</span>
+                            <span className="chat-sticker-label">{sticker.label}</span>
+                          </div>
+                        )
                       ) : (
                         <div className="chat-bubble">{msg.content}</div>
                       )}
@@ -557,15 +665,15 @@ export default function ChatroomPanel({
             type="button"
             className={`chat-icon-btn chat-picker-trigger ${pickerOpen ? 'active' : ''}`}
             onClick={() => setPickerOpen((prev) => !prev)}
-            title="Stickers & Emojis"
-            aria-label="Stickers and emojis"
+            title="GIFs & Emojis"
+            aria-label="GIFs and emojis"
             aria-expanded={pickerOpen}
           >
             <SmileIcon />
           </button>
 
           {pickerOpen && (
-            <div className="chat-picker-popover" role="dialog" aria-label="Stickers and emojis">
+            <div className="chat-picker-popover" role="dialog" aria-label="GIFs and emojis">
               <div className="chat-picker-tabs">
                 <button
                   type="button"
@@ -576,10 +684,10 @@ export default function ChatroomPanel({
                 </button>
                 <button
                   type="button"
-                  className={`chat-picker-tab ${pickerTab === 'stickers' ? 'active' : ''}`}
-                  onClick={() => setPickerTab('stickers')}
+                  className={`chat-picker-tab ${pickerTab === 'gifs' ? 'active' : ''}`}
+                  onClick={() => setPickerTab('gifs')}
                 >
-                  Stickers
+                  GIF
                 </button>
               </div>
 
@@ -597,24 +705,76 @@ export default function ChatroomPanel({
                   ))}
                 </div>
               ) : (
-                <div className="chat-sticker-grid">
-                  {CHAT_STICKERS.map((sticker) => (
-                    <button
-                      key={sticker.id}
-                      type="button"
-                      className="chat-sticker-option"
-                      style={{
-                        background: sticker.bg,
-                        borderColor: sticker.border,
-                        color: sticker.color,
-                      }}
-                      disabled={sending}
-                      onClick={() => sendSticker(sticker)}
-                    >
-                      <span className="chat-sticker-option-emoji">{sticker.emoji}</span>
-                      <span>{sticker.label}</span>
-                    </button>
-                  ))}
+                <div className="chat-giphy-picker">
+                  <div className="chat-giphy-search">
+                    <input
+                      type="text"
+                      value={gifQuery}
+                      onChange={(e) => setGifQuery(e.target.value)}
+                      placeholder="Search GIPHY GIFs..."
+                      aria-label="Search GIPHY GIFs"
+                    />
+                    {gifQuery && (
+                      <button
+                        type="button"
+                        className="chat-giphy-clear"
+                        onClick={() => setGifQuery('')}
+                        aria-label="Clear GIF search"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+
+                  {gifsLoading ? (
+                    <div className="chat-giphy-status">Loading GIFs...</div>
+                  ) : gifsError ? (
+                    <>
+                      <div className="chat-giphy-status error">{gifsError}</div>
+                      <div className="chat-sticker-grid">
+                        {CHAT_STICKERS.map((sticker) => (
+                          <button
+                            key={sticker.id}
+                            type="button"
+                            className="chat-sticker-option"
+                            style={{
+                              background: sticker.bg,
+                              borderColor: sticker.border,
+                              color: sticker.color,
+                            }}
+                            disabled={sending}
+                            onClick={() => sendGif(sticker)}
+                          >
+                            <span className="chat-sticker-option-emoji">{sticker.emoji}</span>
+                            <span>{sticker.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : giphyGifs.length === 0 ? (
+                    <div className="chat-giphy-status">No GIFs found.</div>
+                  ) : (
+                    <div className="chat-giphy-grid">
+                      {giphyGifs.map((gif) => (
+                        <button
+                          key={gif.id}
+                          type="button"
+                          className="chat-giphy-item"
+                          disabled={sending}
+                          onClick={() => sendGif(gif)}
+                          title={gif.title}
+                        >
+                          <img
+                            src={gif.previewUrl}
+                            alt={gif.title}
+                            loading="lazy"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="chat-giphy-attribution">Powered by GIPHY</div>
                 </div>
               )}
             </div>
@@ -753,7 +913,7 @@ export default function ChatroomPanel({
               <SparklesIcon />
             </span>
             <h2 id="ai-summary-title">AI Summary · #{activeChatroom.name}</h2>
-            <p>Digest of key discussion points, action items, and open questions.</p>
+            <p>Overview of the chatroom conversation and member contributions.</p>
 
             {summaryLoading ? (
               <div className="ai-summary-loading">Analyzing chatroom messages...</div>
@@ -762,73 +922,60 @@ export default function ChatroomPanel({
                 {summaryError}
               </div>
             ) : (
-              summaryData && (
-                <div className="ai-summary-body">
-                  <div className="ai-summary-section">
-                    <div className="ai-summary-label">Overview</div>
-                    <p className="ai-summary-overview">{summaryData.overview}</p>
+              summaryData && (() => {
+                const contributors = getContributorStats(summaryData)
+                return (
+                  <div className="ai-summary-body">
+                    <div className="ai-summary-section">
+                      <div className="ai-summary-label">Overview</div>
+                      <p className="ai-summary-overview">{summaryData.overview}</p>
+                    </div>
+
+                    {contributors.length > 0 && (
+                      <div className="ai-summary-section">
+                        <div className="ai-summary-label">Contributors</div>
+                        <div className="ai-contributors-list">
+                          {contributors.map((contributor) => {
+                            const isCurrentUser =
+                              profile?.full_name &&
+                              contributor.name.toLowerCase() ===
+                              profile.full_name.trim().toLowerCase()
+
+                            return (
+                              <div className="ai-contributor-item" key={contributor.name}>
+                                <div className="ai-contributor-head">
+                                  <span className="ai-contributor-name">
+                                    {contributor.name}
+                                    {isCurrentUser && <span className="you-tag">You</span>}
+                                  </span>
+                                  <span className="ai-contributor-stats">
+                                    {contributor.count}{' '}
+                                    {contributor.count === 1 ? 'msg' : 'msgs'} ·{' '}
+                                    {contributor.percentage}%
+                                  </span>
+                                </div>
+                                <div
+                                  className="ai-contributor-track"
+                                  role="progressbar"
+                                  aria-valuenow={contributor.percentage}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  aria-label={`${contributor.name} contribution: ${contributor.percentage}%`}
+                                >
+                                  <div
+                                    className="ai-contributor-fill"
+                                    style={{ width: `${contributor.percentage}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
-
-                  {summaryData.topics?.length > 0 && (
-                    <div className="ai-summary-section">
-                      <div className="ai-summary-label">Top Keywords</div>
-                      <div className="ai-summary-chips">
-                        {summaryData.topics.map((topic) => (
-                          <span key={topic} className="ai-summary-chip">
-                            #{topic}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {summaryData.highlights?.length > 0 && (
-                    <div className="ai-summary-section">
-                      <div className="ai-summary-label">Key Highlights</div>
-                      <ul className="ai-summary-list">
-                        {summaryData.highlights.map((item, idx) => (
-                          <li key={idx}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {summaryData.actionItems?.length > 0 && (
-                    <div className="ai-summary-section">
-                      <div className="ai-summary-label">Action Items &amp; Decisions</div>
-                      <ul className="ai-summary-list">
-                        {summaryData.actionItems.map((item, idx) => (
-                          <li key={idx}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {summaryData.openQuestions?.length > 0 && (
-                    <div className="ai-summary-section">
-                      <div className="ai-summary-label">Open Questions</div>
-                      <ul className="ai-summary-list">
-                        {summaryData.openQuestions.map((item, idx) => (
-                          <li key={idx}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {summaryData.participants?.length > 0 && (
-                    <div className="ai-summary-section">
-                      <div className="ai-summary-label">Participants</div>
-                      <div className="ai-summary-chips">
-                        {summaryData.participants.map((p) => (
-                          <span key={p.name} className="ai-summary-participant">
-                            {p.name} ({p.count})
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
+                )
+              })()
             )}
 
             <div className="modal-actions">

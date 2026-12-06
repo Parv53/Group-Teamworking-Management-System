@@ -4766,3 +4766,188 @@ h1 {
 .gm-switch.on span {
   transform: translateX(18px);
 }
+
+/* AI Summary Contributor Progress Bars */
+.ai-contributors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.ai-contributor-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-contributor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.ai-contributor-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #1b292d;
+}
+
+.ai-contributor-stats {
+  font-size: 12px;
+  font-weight: 600;
+  color: #5b6b68;
+  white-space: nowrap;
+}
+
+.ai-contributor-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #e7ece7;
+  overflow: hidden;
+}
+
+.ai-contributor-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #2f6157;
+  transition: width 0.35s ease;
+}
+
+/* Dynamic GIPHY Stickers */
+.chat-picker-popover {
+  width: min(390px, calc(100vw - 32px));
+  padding: 12px;
+}
+
+.chat-picker-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.chat-giphy-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-giphy-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.chat-giphy-search input {
+  width: 100%;
+  padding: 7px 28px 7px 10px;
+  border: 1px solid #dce3dc;
+  border-radius: 10px;
+  font-size: 12px;
+  background: #fcfdfc;
+  color: #1b292d;
+}
+
+.chat-giphy-search input:focus {
+  outline: none;
+  border-color: #2f6157;
+  background: #ffffff;
+}
+
+.chat-giphy-clear {
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #7c8987;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.chat-giphy-clear:hover {
+  background: #eef2ee;
+  color: #1b292d;
+}
+
+.chat-giphy-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.chat-giphy-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #f6f8f6;
+  transition: background 0.15s, border-color 0.15s, transform 0.12s;
+}
+
+.chat-giphy-item:hover:not(:disabled) {
+  background: #e7f2ed;
+  border-color: #cde2d8;
+  transform: scale(1.03);
+}
+
+.chat-giphy-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.chat-giphy-status {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: #7c8987;
+}
+
+.chat-giphy-status.error {
+  padding: 8px;
+  border-radius: 8px;
+  background: #fdf2f2;
+  color: #b42318;
+}
+
+.chat-giphy-attribution {
+  text-align: right;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #7c8987;
+}
+
+.chat-giphy-sticker {
+  display: inline-block;
+  padding: 4px;
+  border-radius: 14px;
+  background: transparent;
+}
+
+.chat-giphy-sticker img {
+  max-width: 220px;
+  max-height: 180px;
+  width: auto;
+  height: auto;
+  border-radius: 12px;
+  display: block;
+}

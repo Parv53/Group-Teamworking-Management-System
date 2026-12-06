@@ -19,9 +19,38 @@ export const CHAT_STICKERS = [
 const STICKER_MAP = new Map(CHAT_STICKERS.map((s) => [s.id, s]))
 
 export function parseSticker(content) {
-  const match = String(content || '').trim().match(/^\[sticker:([a-z0-9_]+)\]$/i)
-  if (!match) return null
-  return STICKER_MAP.get(match[1].toLowerCase()) || null
+  const raw = String(content || '').trim()
+
+  for (const prefix of ['[giphy:', '[giphy-sticker:']) {
+    if (raw.startsWith(prefix) && raw.endsWith(']')) {
+      const inner = raw.slice(prefix.length, -1)
+      const pipeIdx = inner.indexOf('|')
+      const encodedUrl = pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner
+      const encodedTitle = pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : ''
+      try {
+        const url = decodeURIComponent(encodedUrl)
+        const title = decodeURIComponent(encodedTitle) || 'GIF'
+        if (url) {
+          return {
+            type: 'giphy',
+            url,
+            title,
+            label: title,
+          }
+        }
+      } catch {
+        return null
+      }
+    }
+  }
+
+  if (raw.startsWith('[sticker:') && raw.endsWith(']')) {
+    const id = raw.slice('[sticker:'.length, -1)
+    const found = (CHAT_STICKERS || []).find((s) => s.id === id)
+    return found ? { type: 'preset', ...found } : null
+  }
+
+  return null
 }
 
 export function formatMessageForDisplay(content) {
