@@ -9,5 +9,7 @@ router.use(requireAuth)
 router.get('/', controller.list)
 router.patch('/:notificationId/read', controller.markRead)
 router.post('/read-all', controller.markAllRead)
+router.delete('/read', controller.clearRead)
+router.delete('/:notificationId', controller.removeOne)
 
 export default router

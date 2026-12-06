@@ -1,5 +1,9 @@
 import { supabase } from '../config/supabase.js'
 import { newId, readDb, writeDb } from '../config/localStore.js'
+import {
+  notifyAssignmentDueSoonIfNeeded,
+  notifyMemberJoined,
+} from './notifications.service.js'
 
 const COLORS = ['coral', 'blue', 'violet', 'green']
 
@@ -213,6 +217,7 @@ export async function createAssignment(user, { subject_id, title, description, d
       created_at: new Date().toISOString(),
     })
     writeDb(db)
+    await notifyAssignmentDueSoonIfNeeded({ assignment }).catch(console.error)
     return getAssignmentById(user.id, assignmentId)
   }
 
@@ -247,6 +252,8 @@ export async function createAssignment(user, { subject_id, title, description, d
     created_by: user.id,
   })
 
+  await notifyAssignmentDueSoonIfNeeded({ assignment: data }).catch(console.error)
+
   return getAssignmentById(user.id, data.id)
 }
 
@@ -273,8 +280,20 @@ export async function updateAssignment(userId, assignmentId, updates) {
       due_label: formatDueLabel(nextDueDate, nextStatus),
     }
     writeDb(db)
+    const updated = db.assignments[idx]
+    const wasDone = current.status === 'Completed' || current.status === 'Submitted'
+    const isNowActive = updated.status !== 'Completed' && updated.status !== 'Submitted'
+    if (updated.due_date !== current.due_date || (wasDone && isNowActive)) {
+      await notifyAssignmentDueSoonIfNeeded({ assignment: updated, force: true }).catch(console.error)
+    }
     return getAssignmentById(userId, assignmentId)
   }
+
+  const { data: previous } = await supabase
+    .from('assignments')
+    .select('status, due_date')
+    .eq('id', assignmentId)
+    .maybeSingle()
 
   const payload = {}
   if (updates.subject_id !== undefined) payload.subject_id = updates.subject_id
@@ -282,8 +301,22 @@ export async function updateAssignment(userId, assignmentId, updates) {
   if (updates.description !== undefined) payload.description = updates.description
   if (updates.status !== undefined) payload.status = updates.status
   if (updates.due_date !== undefined) payload.due_date = updates.due_date
-  const { error } = await supabase.from('assignments').update(payload).eq('id', assignmentId)
+  const { data: updated, error } = await supabase
+    .from('assignments')
+    .update(payload)
+    .eq('id', assignmentId)
+    .select()
+    .single()
   if (error) throw error
+
+  if (updated) {
+    const wasDone = previous?.status === 'Completed' || previous?.status === 'Submitted'
+    const isNowActive = updated.status !== 'Completed' && updated.status !== 'Submitted'
+    if (updated.due_date !== previous?.due_date || (wasDone && isNowActive)) {
+      await notifyAssignmentDueSoonIfNeeded({ assignment: updated, force: true }).catch(console.error)
+    }
+  }
+
   return getAssignmentById(userId, assignmentId)
 }
 
@@ -398,6 +431,12 @@ export async function joinAssignment(user, assignmentId) {
       role: 'Member',
     })
     writeDb(db)
+    await notifyMemberJoined({
+      assignmentId,
+      joinedUserId: user.id,
+      joinedName: fullName,
+    }).catch(console.error)
+    await notifyAssignmentDueSoonIfNeeded({ assignment }).catch(console.error)
     return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: false }
   }
 
@@ -418,6 +457,13 @@ export async function joinAssignment(user, assignmentId) {
     role: 'Member',
   })
   if (error) throw error
+
+  await notifyMemberJoined({
+    assignmentId,
+    joinedUserId: user.id,
+    joinedName: fullName,
+  }).catch(console.error)
+  await notifyAssignmentDueSoonIfNeeded({ assignment }).catch(console.error)
 
   return { assignment: await getAssignmentById(user.id, assignmentId), alreadyMember: false }
 }

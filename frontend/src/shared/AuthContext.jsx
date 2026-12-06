@@ -83,6 +83,34 @@ export function AuthProvider({ children }) {
     return () => subscription.unsubscribe()
   }, [refreshProfile, clearSessionState, isPasswordRecovery])
 
+  useEffect(() => {
+    if (!isAuthenticated) return undefined
+
+    const syncUnreadCount = async () => {
+      try {
+        const { notifications } = await api('/notifications')
+        setUnreadCount((notifications || []).filter((n) => !n.is_read).length)
+      } catch {
+        // Ignore transient polling failures
+      }
+    }
+
+    const timer = window.setInterval(syncUnreadCount, 30000)
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncUnreadCount()
+      }
+    }
+    window.addEventListener('focus', syncUnreadCount)
+    document.addEventListener('visibilitychange', handleFocus)
+
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', syncUnreadCount)
+      document.removeEventListener('visibilitychange', handleFocus)
+    }
+  }, [isAuthenticated])
+
   const login = async ({ email, password }) => {
     if (!supabase) throw new Error('Supabase is not configured. Please check frontend/.env.')
 

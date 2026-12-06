@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '@/shared/api.js'
 import { useAuth } from '@/shared/AuthContext.jsx'
 import AppShell from '@/shared/AppShell.jsx'
@@ -77,10 +77,13 @@ function getCountdownInfo(dueDate, isSubmitted, now) {
   }
 }
 
+const VALID_TABS = new Set(['chatrooms', 'tasks', 'members', 'submission'])
+
 export default function AssignmentRoomPage() {
   const { assignmentId } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { profile } = useAuth()
 
   const [assignment, setAssignment] = useState(null)
@@ -90,7 +93,10 @@ export default function AssignmentRoomPage() {
   const [requirements, setRequirements] = useState([])
   const [loading, setLoading] = useState(true)
 
-  const [activeTab, setActiveTab] = useState('chatrooms')
+  const initialTabParam = searchParams.get('tab')
+  const [activeTab, setActiveTab] = useState(
+    VALID_TABS.has(initialTabParam) ? initialTabParam : 'chatrooms',
+  )
   const [activeChatroomId, setActiveChatroomId] = useState(null)
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
   const [manageMenuOpen, setManageMenuOpen] = useState(false)
@@ -180,6 +186,13 @@ export default function AssignmentRoomPage() {
     }
   }, [chatMenuOpen, manageMenuOpen])
 
+  useEffect(() => {
+    const tabParam = searchParams.get('tab')
+    if (tabParam && VALID_TABS.has(tabParam)) {
+      setActiveTab(tabParam)
+    }
+  }, [searchParams])
+
   const dismissInviteTooltip = () => {
     setShowInviteTooltip(false)
     sessionStorage.removeItem(`newly_created_room_${assignmentId}`)
@@ -188,6 +201,9 @@ export default function AssignmentRoomPage() {
   const switchTab = (tabId) => {
     setActiveTab(tabId)
     setChatMenuOpen(false)
+    if (searchParams.get('tab')) {
+      setSearchParams({}, { replace: true })
+    }
     if (tabId === 'members' && showInviteTooltip) {
       dismissInviteTooltip()
     }
@@ -304,7 +320,28 @@ export default function AssignmentRoomPage() {
 
   const tasksTotal = tasks.length
   const tasksDone = tasks.filter((t) => t.status === 'Done').length
-  const progressPct = tasksTotal > 0 ? Math.round((tasksDone / tasksTotal) * 100) : 0
+  const tasksInProgress = tasks.filter((t) => t.status === 'In progress').length
+  const tasksTodo = tasksTotal - tasksDone - tasksInProgress
+
+  const exactDonePct = tasksTotal > 0 ? (tasksDone / tasksTotal) * 100 : 0
+  const progressPct = Math.round(exactDonePct)
+  // Partial weight (50% per in-progress task) shown as a translucent upcoming segment without counting toward solid %
+  const upcomingPct =
+    tasksTotal > 0
+      ? Math.min(100 - exactDonePct, ((tasksInProgress * 0.5) / tasksTotal) * 100)
+      : 0
+
+  const progressStage =
+    progressPct === 100
+      ? '5'
+      : progressPct >= 75
+        ? '4'
+        : progressPct >= 50
+          ? '3'
+          : progressPct >= 25
+            ? '2'
+            : '1'
+
   const reqsDone = requirements.filter((r) => r.is_completed).length
   const activeChatroom = submodules.find((s) => s.id === activeChatroomId) || submodules[0] || null
   const { dueText, countdownText, tone } = getCountdownInfo(assignment.due_date, isSubmitted, now)
@@ -408,14 +445,56 @@ export default function AssignmentRoomPage() {
                 </span>
               )}
             </div>
+          </div>
 
-            <div className="progress-inline" aria-label={`Progress ${progressPct}%`}>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+          <div
+            className={`room-progress-card stage-${progressStage}`}
+            aria-label={`Task completion ${progressPct}%`}
+          >
+            <div className="room-progress-head">
+              <div className="room-progress-title-group">
+                <span className="room-progress-pct">{progressPct}%</span>
+                <div>
+                  <div className="room-progress-heading">Task completion</div>
+                  <div className="room-progress-sub">
+                    {tasksTotal === 0
+                      ? 'No tasks added yet'
+                      : `${tasksDone} of ${tasksTotal} tasks completed`}
+                  </div>
+                </div>
               </div>
-              <span className="progress-label">
-                {progressPct}% · {tasksDone}/{tasksTotal} tasks
-              </span>
+
+              <div className="room-progress-legend">
+                <span className="legend-pill done">
+                  <span className="legend-dot" />
+                  {tasksDone} Done
+                </span>
+                <span className="legend-pill upcoming">
+                  <span className="legend-dot" />
+                  {tasksInProgress} In progress
+                </span>
+                <span className="legend-pill todo">
+                  <span className="legend-dot" />
+                  {tasksTodo} To do
+                </span>
+              </div>
+            </div>
+
+            <div className="room-progress-track">
+              {exactDonePct > 0 && (
+                <div
+                  className="room-progress-fill"
+                  style={{ width: `${exactDonePct}%` }}
+                  title={`${progressPct}% completed`}
+                />
+              )}
+              {upcomingPct > 0 && (
+                <div
+                  className="room-progress-upcoming"
+                  style={{ width: `${upcomingPct}%` }}
+                  title={`${tasksInProgress} in progress (upcoming completion)`}
+                />
+              )}
             </div>
           </div>
         </header>
@@ -561,6 +640,7 @@ export default function AssignmentRoomPage() {
             assignmentId={assignmentId}
             tasks={tasks}
             members={members}
+            currentUserName={profile?.full_name}
             onTasksChange={setTasks}
           />
         )}
