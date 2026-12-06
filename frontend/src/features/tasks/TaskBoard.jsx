@@ -515,7 +515,7 @@ export default function TaskBoard({
               <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
                 {assigneeOptions.map((m) => (
                   <option key={m.id || m.name} value={m.name}>
-                    {m.role ? `${m.name} (${m.role})` : m.name}
+                    {m.role === 'Leader' ? `${m.name} 👑` : m.name}
                   </option>
                 ))}
               </select>

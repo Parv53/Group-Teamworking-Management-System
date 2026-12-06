@@ -17,4 +17,10 @@ router.delete('/:id', controller.deleteAssignment)
 router.post('/:id/members', controller.inviteMember)
 router.post('/:id/join', controller.joinAssignment)
 
+router.get('/:id/tags', controller.listTags)
+router.post('/:id/tags', controller.createTag)
+router.patch('/:id/tags/:tagId', controller.updateTag)
+router.delete('/:id/tags/:tagId', controller.deleteTag)
+router.patch('/:id/members/:memberId', controller.updateMember)
+
 export default router

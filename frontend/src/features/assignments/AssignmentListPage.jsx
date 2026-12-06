@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '@/shared/api.js'
 import { getTodayLocalISO } from '@/shared/dateUtils.js'
 import AppShell from '@/shared/AppShell.jsx'
-import { ArrowIcon, CloseIcon, FolderIcon, LeaderIcon, MemberIcon } from '@/shared/Icons.jsx'
+import { ArrowIcon, CloseIcon, CrownIcon, FolderIcon } from '@/shared/Icons.jsx'
 
 export default function AssignmentListPage() {
   const [currentTime, setCurrentTime] = useState(() => new Date())
@@ -180,13 +180,14 @@ export default function AssignmentListPage() {
                     <div className="assignment-info">
                       <div className="assignment-title">
                         <h3>{assignment.title}</h3>
-                        <span
-                          className={`role-badge ${roleLabel.toLowerCase()}`}
-                          title={`You are a ${roleLabel.toLowerCase()} of this group`}
-                        >
-                          {roleLabel === 'Leader' ? <LeaderIcon /> : <MemberIcon />}
-                          {roleLabel}
-                        </span>
+                        {roleLabel === 'Leader' && (
+                          <span
+                            className="role-badge leader crown-badge"
+                            title="You hold a crown (admin access) in this group"
+                          >
+                            <CrownIcon />
+                          </span>
+                        )}
                       </div>
                       <p>
                         {assignment.due}

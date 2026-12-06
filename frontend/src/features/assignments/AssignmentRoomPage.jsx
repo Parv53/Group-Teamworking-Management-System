@@ -9,8 +9,7 @@ import {
   ClockIcon,
   CloseIcon,
   EditIcon,
-  LeaderIcon,
-  MemberIcon,
+  CrownIcon,
   SlidersIcon,
   TrashIcon,
   UsersIcon,
@@ -91,6 +90,7 @@ export default function AssignmentRoomPage() {
   const [submodules, setSubmodules] = useState([])
   const [tasks, setTasks] = useState([])
   const [requirements, setRequirements] = useState([])
+  const [tags, setTags] = useState([])
   const [loading, setLoading] = useState(true)
 
   const initialTabParam = searchParams.get('tab')
@@ -142,8 +142,9 @@ export default function AssignmentRoomPage() {
       api(`/tasks/assignment/${assignmentId}`),
       api(`/submissions/assignment/${assignmentId}`),
       api('/assignments/subjects').catch(() => ({ subjects: [] })),
+      api(`/assignments/${assignmentId}/tags`).catch(() => ({ tags: [] })),
     ])
-      .then(([asgRes, subRes, taskRes, reqRes, subjRes]) => {
+      .then(([asgRes, subRes, taskRes, reqRes, subjRes, tagRes]) => {
         if (!active) return
         setAssignment(asgRes.assignment)
         setSubjects(subjRes.subjects || [])
@@ -152,6 +153,7 @@ export default function AssignmentRoomPage() {
         setActiveChatroomId((prev) => (prev && subs.some((s) => s.id === prev) ? prev : subs[0]?.id || null))
         setTasks(taskRes.tasks || [])
         setRequirements(reqRes.requirements || [])
+        setTags(tagRes.tags || [])
       })
       .catch(console.error)
       .finally(() => {
@@ -272,6 +274,19 @@ export default function AssignmentRoomPage() {
     }
   }
 
+  // Keeps the member list (tags, crowns) in sync, and refreshes the caller's own access.
+  const handleMembersChange = (nextMembers) => {
+    setAssignment((prev) => {
+      if (!prev) return prev
+      const me = nextMembers.find(
+        (m) =>
+          (profile?.id && m.user_id === profile.id) ||
+          (profile?.email && m.email?.toLowerCase() === profile.email.toLowerCase()),
+      )
+      return { ...prev, members: nextMembers, role: me?.role || prev.role }
+    })
+  }
+
   const handleMessagePosted = (chatroomId, message) => {
     setSubmodules((prev) =>
       prev.map((sub) =>
@@ -311,6 +326,7 @@ export default function AssignmentRoomPage() {
 
   const members = assignment.members || []
   const roleLabel = assignment.role || 'Member'
+  const isAdmin = roleLabel === 'Leader' // crown = admin access
   const isSubmitted =
     requirements.length > 0
       ? requirements.every((r) => r.is_completed)
@@ -366,10 +382,11 @@ export default function AssignmentRoomPage() {
                   {assignment.subject_code ? `${assignment.subject_code} · ` : ''}
                   {assignment.subject_name || 'Assignment room'}
                 </div>
-                <span className={`role-badge ${roleLabel.toLowerCase()}`}>
-                  {roleLabel === 'Leader' ? <LeaderIcon /> : <MemberIcon />}
-                  {roleLabel}
-                </span>
+                {isAdmin && (
+                  <span className="role-badge leader crown-badge" title="You hold a crown (admin access)">
+                    <CrownIcon />
+                  </span>
+                )}
               </div>
               <h1>{assignment.title}</h1>
             </div>
@@ -377,6 +394,7 @@ export default function AssignmentRoomPage() {
             <div className="room-controls">
               <span className={`status ${statusClass}`}>{statusLabel}</span>
 
+              {isAdmin && (
               <div className="manage-menu-wrap" ref={manageMenuRef}>
                 <button
                   type="button"
@@ -425,6 +443,7 @@ export default function AssignmentRoomPage() {
                   </div>
                 )}
               </div>
+              )}
             </div>
           </div>
 
@@ -650,8 +669,12 @@ export default function AssignmentRoomPage() {
             assignmentId={assignmentId}
             assignmentTitle={assignment.title}
             members={members}
+            tags={tags}
+            isAdmin={isAdmin}
             currentUserId={profile?.id}
             currentUserEmail={profile?.email}
+            onMembersChange={handleMembersChange}
+            onTagsChange={setTags}
           />
         )}
 
@@ -659,7 +682,7 @@ export default function AssignmentRoomPage() {
           <SubmissionChecklist
             assignmentId={assignmentId}
             requirements={requirements}
-            isLeader={roleLabel === 'Leader'}
+            isLeader={isAdmin}
             onRequirementsChange={handleRequirementsChange}
           />
         )}

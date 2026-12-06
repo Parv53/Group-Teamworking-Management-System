@@ -1,4 +1,6 @@
 import * as service from '../services/assignments.service.js'
+import * as tagsService from '../services/tags.service.js'
+import { assertAdmin } from '../services/access.js'
 
 export async function listSubjects(req, res, next) {
   try {
@@ -47,6 +49,7 @@ export async function createAssignment(req, res, next) {
 
 export async function updateAssignment(req, res, next) {
   try {
+    await assertAdmin(req.user, req.params.id)
     const assignment = await service.updateAssignment(req.user.id, req.params.id, req.body)
     res.json({ assignment })
   } catch (err) {
@@ -56,6 +59,7 @@ export async function updateAssignment(req, res, next) {
 
 export async function deleteAssignment(req, res, next) {
   try {
+    await assertAdmin(req.user, req.params.id)
     const result = await service.deleteAssignment(req.user.id, req.params.id)
     res.json(result)
   } catch (err) {
@@ -65,6 +69,7 @@ export async function deleteAssignment(req, res, next) {
 
 export async function inviteMember(req, res, next) {
   try {
+    await assertAdmin(req.user, req.params.id)
     const member = await service.inviteMember(req.user, req.params.id, req.body)
     res.status(201).json({ member })
   } catch (err) {
@@ -76,6 +81,51 @@ export async function joinAssignment(req, res, next) {
   try {
     const result = await service.joinAssignment(req.user, req.params.id)
     res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function listTags(req, res, next) {
+  try {
+    const tags = await tagsService.listTags(req.user, req.params.id)
+    res.json({ tags })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function createTag(req, res, next) {
+  try {
+    const tag = await tagsService.createTag(req.user, req.params.id, req.body)
+    res.status(201).json({ tag })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function updateTag(req, res, next) {
+  try {
+    const tag = await tagsService.updateTag(req.user, req.params.id, req.params.tagId, req.body)
+    res.json({ tag })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function deleteTag(req, res, next) {
+  try {
+    const result = await tagsService.deleteTag(req.user, req.params.id, req.params.tagId)
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function updateMember(req, res, next) {
+  try {
+    const member = await tagsService.updateMember(req.user, req.params.id, req.params.memberId, req.body)
+    res.json({ member })
   } catch (err) {
     next(err)
   }

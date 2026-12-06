@@ -183,3 +183,5 @@ ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_name TEXT;
 ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_url TEXT;
 ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS mime_type TEXT;
 ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_size BIGINT;
+
+-- Member tags + crowns: see database/migrations/001_member_tags.sql
