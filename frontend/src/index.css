@@ -2104,6 +2104,24 @@ h1 {
   flex-wrap: wrap;
 }
 
+.task-group-filter {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid #dfe5df;
+  background: #fbfcfa;
+  font-size: 12px;
+  font-weight: 700;
+  color: #263d40;
+  outline: none;
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.task-group-filter:focus {
+  border-color: #75b5a6;
+  box-shadow: 0 0 0 3px rgba(117, 181, 166, .12);
+}
+
 .view-toggle {
   display: inline-flex;
   padding: 4px;
@@ -2302,32 +2320,13 @@ h1 {
   border: 1px solid rgba(23, 38, 43, 0.08);
 }
 
-.kanban-col-add {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  font-size: 16px;
-  font-weight: 700;
-  color: #425351;
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(23, 38, 43, 0.08);
-  transition: background .15s, color .15s;
-}
-
-.kanban-col-add:hover {
-  background: #17262b;
-  color: #fff;
-}
-
 .kanban-column-body {
   display: grid;
-  gap: 10px;
+  gap: 9px;
 }
 
 .kanban-empty {
-  padding: 26px 12px;
+  padding: 24px 12px;
   border-radius: 11px;
   border: 1px dashed rgba(23, 38, 43, 0.14);
   text-align: center;
@@ -2337,26 +2336,26 @@ h1 {
 
 .task-list-grid {
   display: grid;
-  gap: 10px;
+  gap: 9px;
 }
 
 .task-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 14px 16px;
-  border-radius: 13px;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
   background: #fff;
-  border: 1px solid #e3e8e4;
-  border-left-width: 4px;
-  box-shadow: 0 2px 8px rgba(23, 38, 43, 0.03);
+  border: 1px solid #e6ebe7;
+  border-left-width: 3px;
+  box-shadow: 0 1px 4px rgba(23, 38, 43, 0.04);
   transition: transform .15s, box-shadow .15s, border-color .15s, opacity .15s;
 }
 
 .task-card:hover {
   transform: translateY(-1px);
-  box-shadow: 0 8px 18px rgba(23, 38, 43, 0.06);
+  box-shadow: 0 6px 16px rgba(23, 38, 43, 0.06);
 }
 
 .task-card.dragging {
@@ -2377,10 +2376,9 @@ h1 {
 }
 
 .task-card.compact {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-  padding: 13px 14px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
   cursor: grab;
 }
 
@@ -2388,10 +2386,15 @@ h1 {
   cursor: grabbing;
 }
 
+.task-card.compact.readonly,
+.task-card.compact.readonly:active {
+  cursor: default;
+}
+
 .task-card-main {
   display: flex;
   align-items: flex-start;
-  gap: 11px;
+  gap: 10px;
   min-width: 0;
   flex: 1;
 }
@@ -2403,7 +2406,7 @@ h1 {
 
 .task-card-title {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   color: #1f2e32;
   line-height: 1.4;
   word-break: break-word;
@@ -2411,10 +2414,10 @@ h1 {
 
 .task-card-meta {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  margin-top: 7px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .assignee-chip {
@@ -2430,12 +2433,12 @@ h1 {
 }
 
 .assignee-chip-avatar {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
   background: #78d7c3;
   color: #17262b;
@@ -2485,7 +2488,7 @@ h1 {
 .task-card-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
 }
@@ -2515,14 +2518,14 @@ h1 {
 }
 
 .task-action-btn {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 8px;
   display: grid;
   place-items: center;
-  color: #738280;
-  background: #f5f7f5;
-  border: 1px solid #e4e9e5;
+  color: #82918f;
+  background: transparent;
+  border: 1px solid transparent;
   transition: background .15s, color .15s, border-color .15s;
 }
 
@@ -3438,15 +3441,6 @@ h1 {
 
   .task-row {
     grid-template-columns: auto 1fr auto;
-  }
-
-  .task-card {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .task-card-actions {
-    justify-content: space-between;
   }
 
   .form-grid {

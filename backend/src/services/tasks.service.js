@@ -7,7 +7,7 @@ import {
 
 const VALID_STATUSES = new Set(['To do', 'In progress', 'Done'])
 
-async function assertAssignmentMember(user, assignmentId) {
+async function getAssignmentAccess(user, assignmentId) {
   if (!assignmentId) {
     const err = new Error('Assignment ID is required')
     err.status = 400
@@ -15,6 +15,14 @@ async function assertAssignmentMember(user, assignmentId) {
   }
 
   const userEmail = String(user?.email || '').trim().toLowerCase()
+  const buildCallerNames = (member) => {
+    const names = new Set()
+    if (member?.name?.trim()) names.add(member.name.trim().toLowerCase())
+    if (user?.user_metadata?.full_name?.trim()) {
+      names.add(user.user_metadata.full_name.trim().toLowerCase())
+    }
+    return names
+  }
 
   if (!supabase) {
     const db = readDb()
@@ -25,24 +33,24 @@ async function assertAssignmentMember(user, assignmentId) {
       throw err
     }
     const members = db.members.filter((m) => m.assignment_id === assignmentId)
-    const isMember =
-      assignment.created_by === user?.id ||
-      members.some(
-        (m) =>
-          (user?.id && m.user_id === user.id) ||
-          (userEmail && m.email?.toLowerCase() === userEmail),
-      )
+    const me = members.find(
+      (m) =>
+        (user?.id && m.user_id === user.id) ||
+        (userEmail && m.email?.toLowerCase() === userEmail),
+    )
+    const isMember = assignment.created_by === user?.id || Boolean(me)
     if (!isMember) {
       const err = new Error('You do not have access to this assignment')
       err.status = 403
       throw err
     }
-    return
+    const isAdmin = assignment.created_by === user?.id || me?.role === 'Leader'
+    return { assignment, members, me, isAdmin, callerNames: buildCallerNames(me) }
   }
 
   const [{ data: assignment, error: asgErr }, { data: members, error: memErr }] = await Promise.all([
     supabase.from('assignments').select('id, created_by').eq('id', assignmentId).maybeSingle(),
-    supabase.from('members').select('user_id, email').eq('assignment_id', assignmentId),
+    supabase.from('members').select('user_id, email, name, role').eq('assignment_id', assignmentId),
   ])
 
   if (asgErr) throw asgErr
@@ -54,23 +62,31 @@ async function assertAssignmentMember(user, assignmentId) {
     throw err
   }
 
-  const isMember =
-    assignment.created_by === user?.id ||
-    (members || []).some(
-      (m) =>
-        (user?.id && m.user_id === user.id) ||
-        (userEmail && m.email?.toLowerCase() === userEmail),
-    )
+  const memberList = members || []
+  const me = memberList.find(
+    (m) =>
+      (user?.id && m.user_id === user.id) ||
+      (userEmail && m.email?.toLowerCase() === userEmail),
+  )
+  const isMember = assignment.created_by === user?.id || Boolean(me)
 
   if (!isMember) {
     const err = new Error('You do not have access to this assignment')
     err.status = 403
     throw err
   }
+
+  const isAdmin = assignment.created_by === user?.id || me?.role === 'Leader'
+  return { assignment, members: memberList, me, isAdmin, callerNames: buildCallerNames(me) }
+}
+
+function isOwnTask(task, callerNames) {
+  const assignee = String(task?.assignee_name || '').trim().toLowerCase()
+  return Boolean(assignee && assignee !== 'unassigned' && callerNames.has(assignee))
 }
 
 export async function listByAssignment(user, assignmentId) {
-  await assertAssignmentMember(user, assignmentId)
+  await getAssignmentAccess(user, assignmentId)
 
   if (!supabase) {
     const db = readDb()
@@ -86,7 +102,7 @@ export async function listByAssignment(user, assignmentId) {
 }
 
 export async function createTask(user, { assignment_id, title, assignee_name, due_date, status }) {
-  await assertAssignmentMember(user, assignment_id)
+  await getAssignmentAccess(user, assignment_id)
 
   if (!title?.trim()) {
     const err = new Error('Task title is required')
@@ -169,7 +185,12 @@ export async function updateTask(user, taskId, updates) {
       throw err
     }
     const previous = db.tasks[idx]
-    await assertAssignmentMember(user, previous.assignment_id)
+    const access = await getAssignmentAccess(user, previous.assignment_id)
+    if (!access.isAdmin && !isOwnTask(previous, access.callerNames)) {
+      const err = new Error('You can only edit tasks assigned to you.')
+      err.status = 403
+      throw err
+    }
     db.tasks[idx] = { ...previous, ...payload }
     writeDb(db)
     const updated = db.tasks[idx]
@@ -206,7 +227,12 @@ export async function updateTask(user, taskId, updates) {
     throw err
   }
 
-  await assertAssignmentMember(user, existing.assignment_id)
+  const access = await getAssignmentAccess(user, existing.assignment_id)
+  if (!access.isAdmin && !isOwnTask(existing, access.callerNames)) {
+    const err = new Error('You can only edit tasks assigned to you.')
+    err.status = 403
+    throw err
+  }
 
   const { data, error } = await supabase
     .from('tasks')
@@ -244,7 +270,12 @@ export async function deleteTask(user, taskId) {
       err.status = 404
       throw err
     }
-    await assertAssignmentMember(user, existing.assignment_id)
+    const access = await getAssignmentAccess(user, existing.assignment_id)
+    if (!access.isAdmin && !isOwnTask(existing, access.callerNames)) {
+      const err = new Error('You can only delete tasks assigned to you.')
+      err.status = 403
+      throw err
+    }
     db.tasks = db.tasks.filter((t) => t.id !== taskId)
     writeDb(db)
     return { ok: true }
@@ -252,7 +283,7 @@ export async function deleteTask(user, taskId) {
 
   const { data: existing, error: fetchErr } = await supabase
     .from('tasks')
-    .select('id, assignment_id')
+    .select('id, assignment_id, assignee_name')
     .eq('id', taskId)
     .maybeSingle()
 
@@ -263,7 +294,12 @@ export async function deleteTask(user, taskId) {
     throw err
   }
 
-  await assertAssignmentMember(user, existing.assignment_id)
+  const access = await getAssignmentAccess(user, existing.assignment_id)
+  if (!access.isAdmin && !isOwnTask(existing, access.callerNames)) {
+    const err = new Error('You can only delete tasks assigned to you.')
+    err.status = 403
+    throw err
+  }
 
   const { error } = await supabase.from('tasks').delete().eq('id', taskId)
   if (error) throw error

@@ -659,6 +659,10 @@ export default function AssignmentRoomPage() {
             assignmentId={assignmentId}
             tasks={tasks}
             members={members}
+            tags={tags}
+            isAdmin={isAdmin}
+            currentUserId={profile?.id}
+            currentUserEmail={profile?.email}
             currentUserName={profile?.full_name}
             onTasksChange={setTasks}
           />

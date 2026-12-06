@@ -53,10 +53,15 @@ export default function TaskBoard({
   assignmentId,
   tasks,
   members,
+  tags = [],
+  isAdmin = false,
+  currentUserId,
+  currentUserEmail,
   currentUserName,
   onTasksChange,
 }) {
   const [viewMode, setViewMode] = useState('board') // 'board' | 'list'
+  const [groupFilter, setGroupFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('All')
   const [onlyMine, setOnlyMine] = useState(false)
   const [draggedTaskId, setDraggedTaskId] = useState(null)
@@ -66,7 +71,8 @@ export default function TaskBoard({
   const [isFormModalOpen, setIsFormModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
   const [title, setTitle] = useState('')
-  const [assignee, setAssignee] = useState('Unassigned')
+  const [assignedTarget, setAssignedTarget] = useState('unassigned')
+  const [groupMemberName, setGroupMemberName] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [status, setStatus] = useState('To do')
   const [formError, setFormError] = useState('')
@@ -81,27 +87,118 @@ export default function TaskBoard({
 
   const todayStr = getTodayLocalISO()
 
-  const assigneeOptions = useMemo(() => {
+  const uniqueMembers = useMemo(() => {
     const seen = new Set(['Unassigned'])
-    const list = [{ id: 'unassigned', name: 'Unassigned', role: '' }]
+    const list = []
     for (const m of members || []) {
-      if (m?.name && !seen.has(m.name)) {
-        seen.add(m.name)
-        list.push(m)
+      const name = m?.name?.trim()
+      if (name && !seen.has(name)) {
+        seen.add(name)
+        list.push({ ...m, name })
       }
     }
     return list
   }, [members])
 
+  const tagById = useMemo(() => {
+    const map = new Map()
+    for (const tag of tags || []) {
+      map.set(tag.id, tag)
+    }
+    return map
+  }, [tags])
+
+  const tagByName = useMemo(() => {
+    const map = new Map()
+    for (const tag of tags || []) {
+      if (tag?.name) map.set(tag.name.trim().toLowerCase(), tag)
+    }
+    return map
+  }, [tags])
+
+  const memberByName = useMemo(() => {
+    const map = new Map()
+    for (const m of uniqueMembers) {
+      map.set(m.name.toLowerCase(), m)
+    }
+    return map
+  }, [uniqueMembers])
+
+  const currentMember = useMemo(() => {
+    const emailLower = String(currentUserEmail || '').trim().toLowerCase()
+    return (members || []).find(
+      (m) =>
+        (currentUserId && m.user_id === currentUserId) ||
+        (emailLower && m.email?.toLowerCase() === emailLower),
+    )
+  }, [members, currentUserId, currentUserEmail])
+
+  const ownAssigneeNames = useMemo(() => {
+    const names = new Set()
+    if (currentUserName?.trim()) names.add(currentUserName.trim().toLowerCase())
+    if (currentMember?.name?.trim()) names.add(currentMember.name.trim().toLowerCase())
+    return names
+  }, [currentUserName, currentMember])
+
+  const isOwnTask = (task) => {
+    const assignee = String(task?.assignee_name || '').trim().toLowerCase()
+    return Boolean(assignee && assignee !== 'unassigned' && ownAssigneeNames.has(assignee))
+  }
+
+  const canManageTask = (task) => isAdmin || isOwnTask(task)
+
+  const hasGroups = (tags || []).length > 0
+
+  const ungroupedMembers = useMemo(() => {
+    return uniqueMembers.filter((m) => !m.tag_id || !tagById.has(m.tag_id))
+  }, [uniqueMembers, tagById])
+
+  const selectedGroupId = assignedTarget.startsWith('group:')
+    ? assignedTarget.slice('group:'.length)
+    : ''
+  const selectedGroup = selectedGroupId ? tagById.get(selectedGroupId) || null : null
+
+  const selectedGroupMembers = useMemo(() => {
+    if (!selectedGroupId) return []
+    return uniqueMembers.filter((m) => m.tag_id === selectedGroupId)
+  }, [uniqueMembers, selectedGroupId])
+
+  const editingFallbackAssignee = useMemo(() => {
+    const rawName = editingTask?.assignee_name?.trim()
+    if (!rawName || rawName === 'Unassigned') return ''
+    if (memberByName.has(rawName.toLowerCase())) return ''
+    if (hasGroups && tagByName.has(rawName.toLowerCase())) return ''
+    return rawName
+  }, [editingTask, memberByName, hasGroups, tagByName])
+
+  const effectiveGroupFilter =
+    groupFilter !== 'all' && tagById.has(groupFilter) ? groupFilter : 'all'
+
+  const getTaskGroup = (task) => {
+    const rawName = task?.assignee_name?.trim()
+    if (!rawName || rawName === 'Unassigned') return null
+    const lower = rawName.toLowerCase()
+    const matchedMember = memberByName.get(lower)
+    if (matchedMember?.tag_id && tagById.has(matchedMember.tag_id)) {
+      return tagById.get(matchedMember.tag_id)
+    }
+    return tagByName.get(lower) || null
+  }
+
+  const groupScopedTasks = useMemo(() => {
+    if (effectiveGroupFilter === 'all') return tasks
+    return tasks.filter((task) => getTaskGroup(task)?.id === effectiveGroupFilter)
+  }, [tasks, effectiveGroupFilter, memberByName, tagById, tagByName])
+
   const counts = useMemo(() => {
-    const todo = tasks.filter((t) => t.status === 'To do').length
-    const progress = tasks.filter((t) => t.status === 'In progress').length
-    const done = tasks.filter((t) => t.status === 'Done').length
-    return { all: tasks.length, todo, progress, done }
-  }, [tasks])
+    const todo = groupScopedTasks.filter((t) => t.status === 'To do').length
+    const progress = groupScopedTasks.filter((t) => t.status === 'In progress').length
+    const done = groupScopedTasks.filter((t) => t.status === 'Done').length
+    return { all: groupScopedTasks.length, todo, progress, done }
+  }, [groupScopedTasks])
 
   const visibleTasks = useMemo(() => {
-    return tasks.filter((task) => {
+    return groupScopedTasks.filter((task) => {
       if (onlyMine && currentUserName) {
         if ((task.assignee_name || '').toLowerCase() !== currentUserName.toLowerCase()) {
           return false
@@ -112,12 +209,13 @@ export default function TaskBoard({
       }
       return true
     })
-  }, [tasks, onlyMine, currentUserName, viewMode, statusFilter])
+  }, [groupScopedTasks, onlyMine, currentUserName, viewMode, statusFilter])
 
   const openAddModal = (initialStatus = 'To do') => {
     setEditingTask(null)
     setTitle('')
-    setAssignee('Unassigned')
+    setAssignedTarget('unassigned')
+    setGroupMemberName('')
     setDueDate('')
     setStatus(initialStatus)
     setFormError('')
@@ -125,9 +223,31 @@ export default function TaskBoard({
   }
 
   const openEditModal = (task) => {
+    if (!canManageTask(task)) return
     setEditingTask(task)
     setTitle(task.title || '')
-    setAssignee(task.assignee_name || 'Unassigned')
+    const rawName = task.assignee_name?.trim() || 'Unassigned'
+    if (!rawName || rawName === 'Unassigned') {
+      setAssignedTarget('unassigned')
+      setGroupMemberName('')
+    } else if (hasGroups) {
+      const lower = rawName.toLowerCase()
+      const matchedMember = memberByName.get(lower)
+      const matchedTag = tagByName.get(lower)
+      if (matchedMember?.tag_id && tagById.has(matchedMember.tag_id)) {
+        setAssignedTarget(`group:${matchedMember.tag_id}`)
+        setGroupMemberName(matchedMember.name)
+      } else if (matchedTag) {
+        setAssignedTarget(`group:${matchedTag.id}`)
+        setGroupMemberName('')
+      } else {
+        setAssignedTarget(`member:${rawName}`)
+        setGroupMemberName('')
+      }
+    } else {
+      setAssignedTarget(`member:${rawName}`)
+      setGroupMemberName('')
+    }
     setDueDate(task.due_date || '')
     setStatus(task.status || 'To do')
     setFormError('')
@@ -140,6 +260,18 @@ export default function TaskBoard({
     setFormError('')
   }
 
+  const resolveAssigneeName = () => {
+    if (assignedTarget === 'unassigned') return 'Unassigned'
+    if (assignedTarget.startsWith('member:')) {
+      return assignedTarget.slice('member:'.length) || 'Unassigned'
+    }
+    if (assignedTarget.startsWith('group:')) {
+      if (groupMemberName) return groupMemberName
+      return selectedGroup?.name || 'Unassigned'
+    }
+    return 'Unassigned'
+  }
+
   const handleFormSubmit = async (e) => {
     e.preventDefault()
     if (!title.trim() || savingForm) return
@@ -149,6 +281,8 @@ export default function TaskBoard({
       setFormError('Due date cannot be in the past.')
       return
     }
+
+    const assigneeName = resolveAssigneeName()
 
     setFormError('')
     setBoardError('')
@@ -160,7 +294,7 @@ export default function TaskBoard({
           method: 'PATCH',
           body: {
             title: title.trim(),
-            assignee_name: assignee || 'Unassigned',
+            assignee_name: assigneeName,
             due_date: dueDate || null,
             status,
           },
@@ -172,7 +306,7 @@ export default function TaskBoard({
           body: {
             assignment_id: assignmentId,
             title: title.trim(),
-            assignee_name: assignee || 'Unassigned',
+            assignee_name: assigneeName,
             due_date: dueDate || null,
             status,
           },
@@ -201,11 +335,6 @@ export default function TaskBoard({
     }
   }
 
-  const cycleStatus = (task) => {
-    const nextIdx = (STATUS_ORDER.indexOf(task.status) + 1) % STATUS_ORDER.length
-    setTaskStatus(task, STATUS_ORDER[nextIdx])
-  }
-
   const handleConfirmDelete = async () => {
     if (!confirmDeleteTask || deleting) return
     const targetId = confirmDeleteTask.id
@@ -228,7 +357,7 @@ export default function TaskBoard({
     if (!draggedTaskId) return
     const task = tasks.find((t) => t.id === draggedTaskId)
     setDraggedTaskId(null)
-    if (task && task.status !== targetStatus) {
+    if (task && canManageTask(task) && task.status !== targetStatus) {
       setTaskStatus(task, targetStatus)
     }
   }
@@ -236,34 +365,26 @@ export default function TaskBoard({
   const renderTaskCard = (task, compact = false) => {
     const statusKey = getStatusKey(task.status)
     const isDone = task.status === 'Done'
-    const isProg = task.status === 'In progress'
     const isUnassigned = !task.assignee_name || task.assignee_name === 'Unassigned'
     const dueInfo = getDueBadgeInfo(task.due_date, task.status, todayStr)
+    const canManage = canManageTask(task)
 
     return (
       <article
         key={task.id}
         className={`task-card status-${statusKey} ${compact ? 'compact' : ''} ${
           draggedTaskId === task.id ? 'dragging' : ''
-        }`}
-        draggable={viewMode === 'board'}
-        onDragStart={() => setDraggedTaskId(task.id)}
+        } ${compact && !canManage ? 'readonly' : ''}`}
+        draggable={viewMode === 'board' && canManage}
+        onDragStart={() => {
+          if (canManage) setDraggedTaskId(task.id)
+        }}
         onDragEnd={() => {
           setDraggedTaskId(null)
           setDragOverCol(null)
         }}
       >
         <div className="task-card-main">
-          <button
-            type="button"
-            className={`task-check-btn ${isDone ? 'done' : isProg ? 'in-progress' : 'todo'}`}
-            onClick={() => cycleStatus(task)}
-            title="Cycle task status"
-            aria-label={`Change status for ${task.title}`}
-          >
-            {isDone ? '✓' : isProg ? '•' : ''}
-          </button>
-
           <div className="task-card-body">
             <div className={`task-card-title ${isDone ? 'task-title-done' : ''}`}>
               {task.title}
@@ -287,41 +408,30 @@ export default function TaskBoard({
           </div>
         </div>
 
-        <div className="task-card-actions">
-          <select
-            className={`status-select tone-${statusKey}`}
-            value={task.status}
-            onChange={(e) => setTaskStatus(task, e.target.value)}
-            aria-label={`Status for ${task.title}`}
-          >
-            {STATUS_ORDER.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
-            ))}
-          </select>
-
-          <div className="task-icon-actions">
-            <button
-              type="button"
-              className="task-action-btn edit"
-              onClick={() => openEditModal(task)}
-              title="Edit task"
-              aria-label={`Edit ${task.title}`}
-            >
-              <EditIcon />
-            </button>
-            <button
-              type="button"
-              className="task-action-btn delete"
-              onClick={() => setConfirmDeleteTask(task)}
-              title="Delete task"
-              aria-label={`Delete ${task.title}`}
-            >
-              <TrashIcon />
-            </button>
+        {canManage && (
+          <div className="task-card-actions">
+            <div className="task-icon-actions">
+              <button
+                type="button"
+                className="task-action-btn edit"
+                onClick={() => openEditModal(task)}
+                title="Edit task"
+                aria-label={`Edit ${task.title}`}
+              >
+                <EditIcon />
+              </button>
+              <button
+                type="button"
+                className="task-action-btn delete"
+                onClick={() => setConfirmDeleteTask(task)}
+                title="Delete task"
+                aria-label={`Delete ${task.title}`}
+              >
+                <TrashIcon />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </article>
     )
   }
@@ -331,10 +441,28 @@ export default function TaskBoard({
       <div className="panel-head">
         <div>
           <h3>Tasks &amp; Progress</h3>
-          <p>Anyone can assign, edit, update status, or remove tasks across the group.</p>
+          <p>
+            {isAdmin
+              ? 'Create, assign, edit, or remove any task across the group.'
+              : 'Create tasks and edit or remove tasks assigned to you.'}
+          </p>
         </div>
 
         <div className="task-head-controls">
+          <select
+            className="task-group-filter"
+            value={effectiveGroupFilter}
+            onChange={(e) => setGroupFilter(e.target.value)}
+            aria-label="Filter tasks by group"
+          >
+            <option value="all">All groups</option>
+            {tags.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
+
           <div className="view-toggle" role="group" aria-label="Task layout view">
             <button
               type="button"
@@ -445,21 +573,16 @@ export default function TaskBoard({
                     <h4>{col.label}</h4>
                     <span className="kanban-col-count">{colTasks.length}</span>
                   </div>
-                  <button
-                    type="button"
-                    className="kanban-col-add"
-                    onClick={() => openAddModal(col.id)}
-                    title={`Add task to ${col.label}`}
-                    aria-label={`Add task to ${col.label}`}
-                  >
-                    +
-                  </button>
                 </header>
 
                 <div className="kanban-column-body">
                   {colTasks.length === 0 ? (
                     <div className="kanban-empty">
-                      {onlyMine ? 'No tasks assigned to you here.' : col.subtitle}
+                      {onlyMine
+                        ? 'No tasks assigned to you here.'
+                        : effectiveGroupFilter !== 'all'
+                          ? 'No tasks for this group here.'
+                          : col.subtitle}
                     </div>
                   ) : (
                     colTasks.map((task) => renderTaskCard(task, true))
@@ -511,15 +634,74 @@ export default function TaskBoard({
             </label>
 
             <label>
-              Assignee
-              <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-                {assigneeOptions.map((m) => (
-                  <option key={m.id || m.name} value={m.name}>
-                    {m.role === 'Leader' ? `${m.name} 👑` : m.name}
+              Assigned to
+              <select
+                value={assignedTarget}
+                onChange={(e) => {
+                  setAssignedTarget(e.target.value)
+                  setGroupMemberName('')
+                }}
+              >
+                <option value="unassigned">Unassigned</option>
+                {!hasGroups ? (
+                  uniqueMembers.map((m) => (
+                    <option key={m.id || m.name} value={`member:${m.name}`}>
+                      {m.role === 'Leader' ? `${m.name} 👑` : m.name}
+                    </option>
+                  ))
+                ) : ungroupedMembers.length === 0 ? (
+                  tags.map((tag) => (
+                    <option key={tag.id} value={`group:${tag.id}`}>
+                      {tag.name}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <optgroup label="Groups">
+                      {tags.map((tag) => (
+                        <option key={tag.id} value={`group:${tag.id}`}>
+                          {tag.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Members (no group)">
+                      {ungroupedMembers.map((m) => (
+                        <option key={m.id || m.name} value={`member:${m.name}`}>
+                          {m.role === 'Leader' ? `${m.name} 👑` : m.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                )}
+                {editingFallbackAssignee && (
+                  <option value={`member:${editingFallbackAssignee}`}>
+                    {editingFallbackAssignee}
                   </option>
-                ))}
+                )}
               </select>
             </label>
+
+            {selectedGroup && (
+              <label>
+                Member in {selectedGroup.name}
+                <select
+                  value={groupMemberName}
+                  onChange={(e) => setGroupMemberName(e.target.value)}
+                >
+                  <option value="">Anyone in {selectedGroup.name}</option>
+                  {selectedGroupMembers.map((m) => (
+                    <option key={m.id || m.name} value={m.name}>
+                      {m.role === 'Leader' ? `${m.name} 👑` : m.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedGroupMembers.length === 0 && (
+                  <p className="gm-hint" style={{ marginTop: 6 }}>
+                    No members assigned to this group yet.
+                  </p>
+                )}
+              </label>
+            )}
 
             <div className="form-grid" style={{ marginTop: 0 }}>
               <label>
