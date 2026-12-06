@@ -173,3 +173,24 @@ export function fuzzySearchMessages(messages, rawQuery) {
 
   return results.sort((a, b) => b.score - a.score)
 }
+
+// Member colour coding for the chatroom: each member gets a fixed colour pair.
+export const MEMBER_COLORS = [
+  { fg: '#1b6b5e', bg: '#dff3ee', border: '#a9dccf' }, // teal
+  { fg: '#a8472f', bg: '#fde8e1', border: '#f2bfae' }, // coral
+  { fg: '#3a54b4', bg: '#e6ecff', border: '#bccaf7' }, // blue
+  { fg: '#8a4fb5', bg: '#f1e6fb', border: '#d9bff0' }, // purple
+  { fg: '#a2650f', bg: '#fff0d6', border: '#f0cf93' }, // amber
+  { fg: '#b0386a', bg: '#fde6ef', border: '#f2b9d0' }, // pink
+  { fg: '#3f7a1f', bg: '#e8f5dc', border: '#bfe0a3' }, // green
+  { fg: '#1d6f95', bg: '#def2fb', border: '#a8d8ee' }, // sky
+  { fg: '#7a5a2b', bg: '#f3eadb', border: '#dcc7a2' }, // brown
+  { fg: '#5b5fa8', bg: '#e9e9f8', border: '#c8c9ea' }, // indigo
+]
+
+export function fallbackMemberColor(key) {
+  const str = String(key || '')
+  let hash = 0
+  for (let i = 0; i < str.length; i += 1) hash = (hash * 31 + str.charCodeAt(i)) >>> 0
+  return MEMBER_COLORS[hash % MEMBER_COLORS.length]
+}

@@ -40,8 +40,8 @@ export default function LoginPage() {
 
   return (
     <AuthShell
-      title="Keep every group assignment in sync."
-      subtitle="Organize your courses into subject folders, coordinate topic submodule chats, track deliverables, and stay ahead of every deadline."
+      title="Where every team stays in sync."
+      subtitle="Organize your work into folders, collaborate in team rooms, track tasks and submissions, and stay ahead of every deadline."
     >
       {pendingVerifyEmail ? (
         <OtpVerificationForm

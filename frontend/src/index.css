@@ -4477,16 +4477,16 @@ h1 {
 
 /* ---------- Group members: crowns, tags, collapsible sections ---------- */
 
-.crown-icon {
+.admin-icon {
   fill: currentColor !important;
 }
 
-.role-badge.crown-badge {
+.role-badge.admin-badge {
   padding: 3px 6px;
   gap: 0;
 }
 
-.role-badge.crown-badge svg {
+.role-badge.admin-badge svg {
   width: 13px;
   height: 13px;
 }
@@ -4688,7 +4688,7 @@ h1 {
   color: #8a9694;
 }
 
-.gm-crown-row {
+.gm-admin-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4700,12 +4700,12 @@ h1 {
   background: #fff8ec;
 }
 
-.gm-crown-text {
+.gm-admin-text {
   display: grid;
   gap: 3px;
 }
 
-.gm-crown-text strong {
+.gm-admin-text strong {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -4713,19 +4713,19 @@ h1 {
   color: #a5652e;
 }
 
-.gm-crown-text span {
+.gm-admin-text span {
   font-size: 11px;
   color: #8a7a64;
 }
 
-.gm-crown-icon {
+.gm-admin-icon {
   display: inline-grid;
   place-items: center;
   width: 16px;
   height: 16px;
 }
 
-.gm-crown-icon svg {
+.gm-admin-icon svg {
   width: 16px;
   height: 16px;
   stroke: currentColor;
@@ -4958,4 +4958,77 @@ h1 {
 .tab-dropdown-lock {
   margin-left: 4px;
   font-size: 0.85em;
+}
+
+
+/* ---------- Chat: member colour coding + @mentions ---------- */
+.chat-avatar {
+  border: 1px solid transparent;
+}
+
+.chat-mention {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.chat-mention.me {
+  box-shadow: 0 0 0 2px rgba(245, 180, 70, 0.55);
+}
+
+.chat-mention-popover {
+  position: absolute;
+  left: 18px;
+  bottom: calc(100% - 4px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 5px;
+  border: 1px solid #dce3dd;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(23, 38, 43, 0.16);
+}
+
+.chat-mention-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.chat-mention-option.active {
+  background: #eef4f1;
+}
+
+.chat-mention-avatar {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.chat-mention-name {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

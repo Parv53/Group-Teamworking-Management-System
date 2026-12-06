@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '@/shared/api.js'
 import { getTodayLocalISO } from '@/shared/dateUtils.js'
 import AppShell from '@/shared/AppShell.jsx'
-import { ArrowIcon, CloseIcon, CrownIcon, FolderIcon } from '@/shared/Icons.jsx'
+import { ArrowIcon, CloseIcon, AdminIcon, FolderIcon } from '@/shared/Icons.jsx'
 
 export default function AssignmentListPage() {
   const [currentTime, setCurrentTime] = useState(() => new Date())
@@ -19,7 +19,6 @@ export default function AssignmentListPage() {
   // Add Subject modal
   const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false)
   const [newSubject, setNewSubject] = useState('')
-  const [newCode, setNewCode] = useState('')
   const [submittingSubject, setSubmittingSubject] = useState(false)
 
   // Leave subject modal
@@ -96,8 +95,8 @@ export default function AssignmentListPage() {
       setIsLeaveOpen(false)
       setSearchParams({})
     } catch (err) {
-      // e.g. "crown someone else first" - shown inside the popup
-      setLeaveError(err.message || 'Could not leave this subject.')
+      // e.g. "give admin privileges to someone else first" - shown inside the popup
+      setLeaveError(err.message || 'Could not leave this folder.')
     } finally {
       setLeaving(false)
     }
@@ -110,11 +109,10 @@ export default function AssignmentListPage() {
     try {
       const { subject } = await api('/assignments/subjects', {
         method: 'POST',
-        body: { name: newSubject.trim(), code: newCode.trim() },
+        body: { name: newSubject.trim() },
       })
       setSubjects((current) => [...current, subject])
       setNewSubject('')
-      setNewCode('')
       setIsSubjectModalOpen(false)
     } catch (err) {
       console.error(err)
@@ -167,31 +165,29 @@ export default function AssignmentListPage() {
       {selectedSubject ? (
         <section className="subject-detail">
           <button className="back-button" onClick={closeSubject}>
-            <span>←</span> All subjects
+            <span>←</span> All folders
           </button>
           <div className="detail-header">
             <div>
-              <div className="eyebrow">{selectedSubject.code}</div>
               <h1>{selectedSubject.name}</h1>
-              <p>Your group assignments for this subject. Select one to open the team room.</p>
             </div>
             <div className="summary">
               <strong>{assignments.length}</strong>
-              <span>{assignments.length === 1 ? 'assignment' : 'assignments'}</span>
+              <span>{assignments.length === 1 ? 'team room' : 'team rooms'}</span>
               <button
                 type="button"
                 className="secondary-button"
                 style={{ marginTop: 12 }}
                 onClick={() => setIsLeaveOpen(true)}
               >
-                Leave subject
+                Delete Folder
               </button>
             </div>
           </div>
 
           {assignments.length === 0 ? (
             <div className="empty-state">
-              No group assignments in {selectedSubject.name} yet. Click <strong>+ New assignment</strong> to start one.
+              No team rooms in {selectedSubject.name} yet. Click <strong>+ New team room</strong> to start one.
             </div>
           ) : (
             <div className="assignment-list">
@@ -218,10 +214,10 @@ export default function AssignmentListPage() {
                         <h3>{assignment.title}</h3>
                         {roleLabel === 'Leader' && (
                           <span
-                            className="role-badge leader crown-badge"
-                            title="You hold a crown (admin access) in this group"
+                            className="role-badge leader admin-badge"
+                            title="You have admin privileges in this team room"
                           >
-                            <CrownIcon />
+                            <AdminIcon />
                           </span>
                         )}
                       </div>
@@ -253,10 +249,10 @@ export default function AssignmentListPage() {
           <button
             className="fab assignment-fab"
             onClick={() => setIsAssignmentModalOpen(true)}
-            aria-label="Add a new assignment"
+            aria-label="Add a new team room"
           >
             <span>+</span>
-            <span className="fab-label">New assignment</span>
+            <span className="fab-label">New team room</span>
           </button>
         </section>
       ) : (
@@ -276,17 +272,17 @@ export default function AssignmentListPage() {
                   minute: '2-digit',
                 })}
               </div>
-              <h1>Your subjects</h1>
+              <h1>Your folders</h1>
             </div>
           </header>
 
           <div className="section-heading">
-            <h2>All subjects</h2>
-            <span>{subjects.length} subjects</span>
+            <h2>All folders</h2>
+            <span>{subjects.length} {subjects.length === 1 ? 'folder' : 'folders'}</span>
           </div>
 
           {loading ? (
-            <div className="empty-state">Loading subjects...</div>
+            <div className="empty-state">Loading folders...</div>
           ) : (
             <div className="subject-grid">
               {subjects.map((subject, index) => (
@@ -300,12 +296,11 @@ export default function AssignmentListPage() {
                     <span className={`folder-icon ${subject.color || ''}`}>
                       <FolderIcon />
                     </span>
-                    <span className="code">{subject.code}</span>
                   </div>
                   <div className="card-copy">
                     <h3>{subject.name}</h3>
                     <div className="card-meta">
-                      <span>{subject.assignments_count ?? 0} assignments</span>
+                      <span>{subject.assignments_count ?? 0} team rooms</span>
                       {subject.dueSoon > 0 && <span className="due-pill">{subject.dueSoon} active</span>}
                     </div>
                   </div>
@@ -314,9 +309,9 @@ export default function AssignmentListPage() {
             </div>
           )}
 
-          <button className="fab" onClick={() => setIsSubjectModalOpen(true)} aria-label="Add a subject">
+          <button className="fab" onClick={() => setIsSubjectModalOpen(true)} aria-label="Add a folder">
             <span>+</span>
-            <span className="fab-label">Add subject</span>
+            <span className="fab-label">Add folder</span>
           </button>
         </section>
       )}
@@ -324,18 +319,15 @@ export default function AssignmentListPage() {
       {isLeaveOpen && (
         <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-subject-title" onMouseDown={(e) => e.stopPropagation()}>
-            <button type="button" className="close-button" onClick={() => !leaving && closeLeaveModal} aria-label="Close">
-              <CloseIcon />
-            </button>
             <span className="modal-icon">
               <CloseIcon />
             </span>
-            <h2 id="leave-subject-title">{leaveError ? "You can't leave yet" : 'Leave this subject?'}</h2>
+            <h2 id="leave-subject-title">{leaveError ? "You can't leave yet" : 'Delete this folder?'}</h2>
             {leaveError ? (
               <p>{leaveError}</p>
             ) : (
               <p>
-                You will be removed from every assignment in <strong>{selectedSubject?.name}</strong> and the subject will disappear from your list. Tasks assigned to you will become Unassigned until a leader reassigns them.
+                You will be removed from every team room in <strong>{selectedSubject?.name}</strong> and the folder will disappear from your list. Tasks assigned to you will become Unassigned until they are reassigned.
               </p>
             )}
             <div className="modal-actions">
@@ -344,7 +336,7 @@ export default function AssignmentListPage() {
               </button>
               {!leaveError && (
                 <button type="button" className="danger-button" disabled={leaving} onClick={leaveSubject}>
-                  {leaving ? 'Leaving...' : 'Leave subject'}
+                  {leaving ? 'Deleting...' : 'Delete Folder'}
                 </button>
               )}
             </div>
@@ -366,24 +358,16 @@ export default function AssignmentListPage() {
             <span className="modal-icon">
               <FolderIcon />
             </span>
-            <h2>Add a new subject</h2>
-            <p>Create a folder to keep all related group assignments together.</p>
+            <h2>Add a new folder</h2>
+            <p>Create a folder to keep all related team rooms together.</p>
             <label>
-              Subject name
+              Folder name
               <input
                 autoFocus
                 required
                 value={newSubject}
                 onChange={(e) => setNewSubject(e.target.value)}
                 placeholder="e.g. Web Programming"
-              />
-            </label>
-            <label>
-              Subject code <span>(optional)</span>
-              <input
-                value={newCode}
-                onChange={(e) => setNewCode(e.target.value)}
-                placeholder="e.g. CSE 310"
               />
             </label>
             <div className="modal-actions">
@@ -395,7 +379,7 @@ export default function AssignmentListPage() {
                 Cancel
               </button>
               <button type="submit" className="primary-button" disabled={submittingSubject}>
-                {submittingSubject ? 'Creating...' : 'Create subject'}
+                {submittingSubject ? 'Creating...' : 'Create folder'}
               </button>
             </div>
           </form>
@@ -416,10 +400,10 @@ export default function AssignmentListPage() {
             <span className="modal-icon teal">
               <FolderIcon />
             </span>
-            <h2>New assignment</h2>
-            <p>Create a collaborative group room inside {selectedSubject.name}.</p>
+            <h2>New team room</h2>
+            <p>Create a collaborative team room inside {selectedSubject.name}.</p>
             <label>
-              Assignment title
+              Team room title
               <input
                 autoFocus
                 required
@@ -454,7 +438,7 @@ export default function AssignmentListPage() {
                 Cancel
               </button>
               <button type="submit" className="primary-button" disabled={submittingAssignment}>
-                {submittingAssignment ? 'Creating...' : 'Create assignment'}
+                {submittingAssignment ? 'Creating...' : 'Create team room'}
               </button>
             </div>
           </form>

@@ -14,11 +14,11 @@ import {
 
 function getNotificationMeta(item) {
   const title = (item?.title || '').toLowerCase()
-  if (title.includes('left subject')) {
-    return { kind: 'member', label: 'Left subject', Icon: UsersIcon }
+  if (title.includes('left folder') || title.includes('left subject')) {
+    return { kind: 'member', label: 'Left folder', Icon: UsersIcon }
   }
-  if (title.includes('left assignment')) {
-    return { kind: 'member', label: 'Left assignment', Icon: UsersIcon }
+  if (title.includes('left team room') || title.includes('left assignment')) {
+    return { kind: 'member', label: 'Left team room', Icon: UsersIcon }
   }
   if (title.includes('project due')) {
     return { kind: 'project', label: 'Project deadline', Icon: CalendarIcon }

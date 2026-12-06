@@ -49,7 +49,7 @@ export default function RegisterPage() {
   return (
     <AuthShell
       title="Collaborate with clarity across every course."
-      subtitle="Create your student profile to join subject rooms, manage team tasks, and submit requirements on time."
+      subtitle="Create your student profile to join team rooms, manage team tasks, and submit requirements on time."
     >
       {verificationEmail ? (
         <OtpVerificationForm

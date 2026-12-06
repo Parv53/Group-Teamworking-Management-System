@@ -145,7 +145,7 @@ export default function TaskBoard({
     return Boolean(assignee && assignee !== 'unassigned' && ownAssigneeNames.has(assignee))
   }
 
-  const canManageTask = (task) => isAdmin || isOwnTask(task)
+  const canManageTask = () => true // all members can manage any task
 
   const hasGroups = (tags || []).length > 0
 
@@ -445,9 +445,7 @@ export default function TaskBoard({
         <div>
           <h3>Tasks &amp; Progress</h3>
           <p>
-            {isAdmin
-              ? 'Create, assign, edit, or remove any task across the group.'
-              : 'Create tasks and edit or remove tasks assigned to you.'}
+            Create, assign, edit, or remove any task across the group.
           </p>
         </div>
 

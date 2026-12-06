@@ -9,7 +9,7 @@ import {
   ClockIcon,
   CloseIcon,
   EditIcon,
-  CrownIcon,
+  AdminIcon,
   SlidersIcon,
   TrashIcon,
   UsersIcon,
@@ -298,7 +298,7 @@ export default function AssignmentRoomPage() {
     }
   }
 
-  // Keeps the member list (tags, crowns) in sync, and refreshes the caller's own access.
+  // Keeps the member list (tags, admin privileges) in sync, and refreshes the caller's own access.
   const handleMembersChange = (nextMembers) => {
     setAssignment((prev) => {
       if (!prev) return prev
@@ -342,8 +342,8 @@ export default function AssignmentRoomPage() {
       await api(`/assignments/${assignmentId}/leave`, { method: 'POST' })
       navigate('/assignments', { replace: true })
     } catch (err) {
-      // e.g. "crown someone else first" - shown inside the popup
-      setLeaveError(err.message || 'Could not leave this assignment.')
+      // e.g. "give admin privileges to someone else first" - shown inside the popup
+      setLeaveError(err.message || 'Could not leave this team room.')
     } finally {
       setLeaving(false)
     }
@@ -387,7 +387,7 @@ export default function AssignmentRoomPage() {
     return (
       <AppShell activeNavOverride="assignments">
         <div className="room-view">
-          <div className="empty-state">Loading assignment room...</div>
+          <div className="empty-state">Loading team room...</div>
         </div>
       </AppShell>
     )
@@ -398,9 +398,9 @@ export default function AssignmentRoomPage() {
       <AppShell activeNavOverride="assignments">
         <div className="room-view">
           <button className="back-button" onClick={() => navigate('/assignments')}>
-            <span>←</span> All subjects
+            <span>←</span> All folders
           </button>
-          <div className="empty-state">Assignment not found.</div>
+          <div className="empty-state">Team room not found.</div>
         </div>
       </AppShell>
     )
@@ -408,7 +408,7 @@ export default function AssignmentRoomPage() {
 
   const members = assignment.members || []
   const roleLabel = assignment.role || 'Member'
-  const isAdmin = roleLabel === 'Leader' // crown = admin access
+  const isAdmin = roleLabel === 'Leader' // admin privileges
   const tagByLowerName = new Map(
     (tags || [])
       .filter((t) => t?.name)
@@ -467,7 +467,7 @@ export default function AssignmentRoomPage() {
             navigate(assignment.subject_id ? `/assignments?subjectId=${assignment.subject_id}` : '/assignments')
           }
         >
-          <span>←</span> {assignment.subject_name || 'All subjects'}
+          <span>←</span> {assignment.subject_name || 'All folders'}
         </button>
 
         <header className="room-header-card">
@@ -475,12 +475,11 @@ export default function AssignmentRoomPage() {
             <div>
               <div className="room-eyebrow-row">
                 <div className="eyebrow" style={{ marginBottom: 0 }}>
-                  {assignment.subject_code ? `${assignment.subject_code} · ` : ''}
-                  {assignment.subject_name || 'Assignment room'}
+                  {assignment.subject_name || 'Team room'}
                 </div>
                 {isAdmin && (
-                  <span className="role-badge leader crown-badge" title="You hold a crown (admin access)">
-                    <CrownIcon />
+                  <span className="role-badge leader admin-badge" title="You have admin privileges">
+                    <AdminIcon />
                   </span>
                 )}
               </div>
@@ -509,7 +508,7 @@ export default function AssignmentRoomPage() {
                 </button>
 
                 {manageMenuOpen && (
-                  <div className="manage-dropdown-menu" role="menu" aria-label="Manage assignment">
+                  <div className="manage-dropdown-menu" role="menu" aria-label="Manage team room">
                     <button
                       type="button"
                       role="menuitem"
@@ -519,7 +518,7 @@ export default function AssignmentRoomPage() {
                       <span className="meta-icon">
                         <EditIcon />
                       </span>
-                      <span>Edit Assignment Details</span>
+                      <span>Edit Team Room Details</span>
                     </button>
                     <div className="tab-dropdown-divider" />
                     <button
@@ -534,7 +533,7 @@ export default function AssignmentRoomPage() {
                       <span className="meta-icon">
                         <TrashIcon />
                       </span>
-                      <span>Delete Assignment</span>
+                      <span>Delete Team Room</span>
                     </button>
                   </div>
                 )}
@@ -584,17 +583,17 @@ export default function AssignmentRoomPage() {
               </div>
 
               <div className="room-progress-legend">
-                <span className="legend-pill done">
+                <span className="legend-pill todo">
                   <span className="legend-dot" />
-                  {tasksDone} Done
+                  {tasksTodo} To do
                 </span>
                 <span className="legend-pill upcoming">
                   <span className="legend-dot" />
                   {tasksInProgress} In progress
                 </span>
-                <span className="legend-pill todo">
+                <span className="legend-pill done">
                   <span className="legend-dot" />
-                  {tasksTodo} To do
+                  {tasksDone} Done
                 </span>
               </div>
             </div>
@@ -618,7 +617,7 @@ export default function AssignmentRoomPage() {
           </div>
         </header>
 
-        <nav className="tab-bar" aria-label="Assignment sections">
+        <nav className="tab-bar" aria-label="Team room sections">
           {/* Chatrooms (with dropdown) */}
           <div className="tab-dropdown-wrap" ref={chatDropdownRef}>
             <button
@@ -841,22 +840,22 @@ export default function AssignmentRoomPage() {
             <span className="modal-icon teal">
               <EditIcon />
             </span>
-            <h2>Edit assignment details</h2>
-            <p>Update the subject, title, or due date for this assignment room.</p>
+            <h2>Edit team room details</h2>
+            <p>Update the folder, title, or due date for this team room.</p>
             {subjects.length > 0 && (
               <label>
-                Subject
+                Folder
                 <select value={editSubjectId} onChange={(e) => setEditSubjectId(e.target.value)}>
                   {subjects.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.code} — {s.name}
+                      {s.name}
                     </option>
                   ))}
                 </select>
               </label>
             )}
             <label>
-              Assignment title
+              Team room title
               <input
                 autoFocus
                 required
@@ -892,18 +891,15 @@ export default function AssignmentRoomPage() {
       {isLeaveOpen && (
         <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-assignment-title" onMouseDown={(e) => e.stopPropagation()}>
-            <button type="button" className="close-button" onClick={() => !leaving && closeLeaveModal} aria-label="Close">
-              <CloseIcon />
-            </button>
             <span className="modal-icon">
               <CloseIcon />
             </span>
-            <h2 id="leave-assignment-title">{leaveError ? "You can't leave yet" : 'Leave this assignment?'}</h2>
+            <h2 id="leave-assignment-title">{leaveError ? "You can't leave yet" : 'Leave this team room?'}</h2>
             {leaveError ? (
               <p>{leaveError}</p>
             ) : (
               <p>
-                You will be removed from <strong>{assignment.title}</strong>. Tasks assigned to you will become Unassigned until a leader reassigns them.
+                You will be removed from <strong>{assignment.title}</strong>. Tasks assigned to you will become Unassigned until they are reassigned.
               </p>
             )}
             <div className="modal-actions">
@@ -912,7 +908,7 @@ export default function AssignmentRoomPage() {
               </button>
               {!leaveError && (
                 <button type="button" className="danger-button" disabled={leaving} onClick={handleLeaveAssignment}>
-                  {leaving ? 'Leaving...' : 'Leave assignment'}
+                  {leaving ? 'Leaving...' : 'Leave team room'}
                 </button>
               )}
             </div>
@@ -960,7 +956,7 @@ export default function AssignmentRoomPage() {
             <span className="modal-icon">
               <TrashIcon />
             </span>
-            <h2 id="delete-room-title">Delete assignment room?</h2>
+            <h2 id="delete-room-title">Delete team room?</h2>
             <p>
               Are you sure you want to delete <strong>{assignment.title}</strong>? This will permanently
               remove all chatrooms, tasks, group members, and submission items in this room.
@@ -980,7 +976,7 @@ export default function AssignmentRoomPage() {
                 disabled={deletingAssignment}
                 onClick={handleDeleteConfirm}
               >
-                {deletingAssignment ? 'Deleting...' : 'Delete assignment'}
+                {deletingAssignment ? 'Deleting...' : 'Delete team room'}
               </button>
             </div>
           </div>

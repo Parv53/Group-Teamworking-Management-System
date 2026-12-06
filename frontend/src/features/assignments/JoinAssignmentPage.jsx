@@ -15,7 +15,7 @@ export default function JoinAssignmentPage() {
         if (active) navigate(`/assignments/${assignmentId}`, { replace: true })
       })
       .catch((err) => {
-        if (active) setError(err.message || 'Unable to join this assignment room.')
+        if (active) setError(err.message || 'Unable to join this team room.')
       })
     return () => {
       active = false
@@ -29,11 +29,11 @@ export default function JoinAssignmentPage() {
           <div className="panel-card">
             <div className="error-banner">{error}</div>
             <button type="button" className="primary-button" onClick={() => navigate('/assignments')}>
-              Back to subjects
+              Back to folders
             </button>
           </div>
         ) : (
-          <div className="empty-state">Joining assignment room...</div>
+          <div className="empty-state">Joining team room...</div>
         )}
       </section>
     </AppShell>

@@ -62,7 +62,7 @@ export default function SubmoduleChatPage() {
           style={{ marginBottom: 22 }}
           onClick={() => navigate(`/assignments/${assignmentId}`)}
         >
-          <span>←</span> Back to assignment room
+          <span>←</span> Back to team room
         </button>
 
         <div className="chat-layout">

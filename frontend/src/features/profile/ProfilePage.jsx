@@ -66,7 +66,7 @@ export default function ProfilePage() {
         <form className="profile-form-card" onSubmit={handleSave}>
           <h3>Account details</h3>
           <p style={{ fontSize: 12, color: '#7c8987' }}>
-            Changes appear across your subject rooms, team badges, and sidebar.
+            Changes appear across your team rooms, team badges, and sidebar.
           </p>
 
           {error && <div className="error-banner" style={{ marginTop: 12 }}>{error}</div>}

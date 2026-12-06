@@ -51,26 +51,26 @@ export default function CreateAssignmentPage() {
     <AppShell activeNavOverride="assignments">
       <section className="profile-view">
         <button className="back-button" onClick={() => navigate('/assignments')}>
-          <span>←</span> All subjects
+          <span>←</span> All folders
         </button>
         <div className="eyebrow">New group room</div>
-        <h1>Create assignment</h1>
+        <h1>Create team room</h1>
         <p>Set up a workspace with chatrooms, tasks, team members, and submission checklists.</p>
 
         <form className="profile-form-card" onSubmit={handleSubmit}>
           <label className="field-label">
-            Subject
+            Folder
             <select className="field-select" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.code} — {s.name}
+                  {s.name}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="field-label" style={{ marginTop: 14 }}>
-            Assignment title
+            Team room title
             <input
               className="field-input"
               required
@@ -99,7 +99,7 @@ export default function CreateAssignmentPage() {
               Cancel
             </button>
             <button type="submit" className="primary-button" disabled={submitting}>
-              {submitting ? 'Creating...' : 'Create assignment'}
+              {submitting ? 'Creating...' : 'Create team room'}
             </button>
           </div>
         </form>

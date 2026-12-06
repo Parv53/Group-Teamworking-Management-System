@@ -5,7 +5,7 @@ import {
   CheckIcon,
   CloseIcon,
   CopyIcon,
-  CrownIcon,
+  AdminIcon,
   MoreVerticalIcon,
   SearchIcon,
   SmileIcon,
@@ -18,7 +18,9 @@ import {
   CHAT_STICKERS,
   formatChatDateLabel,
   fuzzySearchMessages,
+  fallbackMemberColor,
   getLocalDateKey,
+  MEMBER_COLORS,
   parseSticker,
 } from './chatUtils.js'
 import { fetchGiphyGifs, hasGiphyApiKey } from '@/shared/giphy.js'
@@ -62,6 +64,10 @@ export default function ChatroomPanel({
   const [loading, setLoading] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+
+  // @mention picker
+  const [mention, setMention] = useState(null) // { start, query } | null
+  const [mentionIndex, setMentionIndex] = useState(0)
 
   // Header controls: search, members modal, three-dots menu
   const [searchOpen, setSearchOpen] = useState(false)
@@ -124,6 +130,75 @@ export default function ChatroomPanel({
     for (const t of tags || []) map.set(t.id, t)
     return map
   }, [tags])
+
+  // Fixed colour per member (same colour in every chatroom of this team room).
+  const memberColorMap = useMemo(() => {
+    const keyOf = (m) => String(m.user_id || m.id || m.name || '')
+    const sorted = [...(members || [])].sort((a, b) => keyOf(a).localeCompare(keyOf(b)))
+    const map = new Map()
+    sorted.forEach((m, i) => {
+      const color = MEMBER_COLORS[i % MEMBER_COLORS.length]
+      for (const k of [m.user_id, m.id]) if (k) map.set(String(k), color)
+      if (m.name) map.set(m.name.trim().toLowerCase(), color)
+    })
+    return map
+  }, [members])
+
+  const colorFor = (...keys) => {
+    for (const k of keys) {
+      if (!k) continue
+      const hit = memberColorMap.get(String(k)) || memberColorMap.get(String(k).trim().toLowerCase())
+      if (hit) return hit
+    }
+    return fallbackMemberColor(keys.find(Boolean))
+  }
+
+  const myNames = useMemo(() => {
+    const set = new Set()
+    if (profile?.full_name) set.add(profile.full_name.trim().toLowerCase())
+    for (const m of members || []) {
+      const mine =
+        (profile?.id && m.user_id === profile.id) ||
+        (profile?.email && m.email?.toLowerCase() === profile.email.toLowerCase())
+      if (mine && m.name) set.add(m.name.trim().toLowerCase())
+    }
+    return set
+  }, [members, profile])
+
+  const mentionRegex = useMemo(() => {
+    const names = [...new Set((members || []).map((m) => m.name?.trim()).filter(Boolean))]
+    if (names.length === 0) return null
+    names.sort((a, b) => b.length - a.length)
+    const escaped = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    return new RegExp(`@(${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'giu')
+  }, [members])
+
+  // Turns "@Name" into highlighted mention chips inside a message.
+  const renderMessageText = (text) => {
+    const content = String(text || '')
+    if (!mentionRegex || !content.includes('@')) return content
+    const parts = []
+    let last = 0
+    for (const match of content.matchAll(mentionRegex)) {
+      if (match.index > last) parts.push(content.slice(last, match.index))
+      const name = match[1]
+      const color = colorFor(name)
+      const isMe = myNames.has(name.trim().toLowerCase())
+      parts.push(
+        <span
+          key={`m-${match.index}`}
+          className={`chat-mention ${isMe ? 'me' : ''}`}
+          style={{ color: color.fg, background: color.bg, borderColor: color.border }}
+        >
+          @{name}
+        </span>,
+      )
+      last = match.index + match[0].length
+    }
+    if (last === 0) return content
+    if (last < content.length) parts.push(content.slice(last))
+    return parts
+  }
 
   const loadMessages = useCallback(async () => {
     if (!chatroomId) return
@@ -266,8 +341,84 @@ export default function ChatroomPanel({
     const msg = await postChatContent(draft)
     if (msg) {
       setDraft('')
+      setMention(null)
       setPickerOpen(false)
     }
+  }
+
+  // ---------- @mention picker ----------
+  const mentionCandidates = useMemo(() => {
+    if (!mention) return []
+    const q = mention.query.trim().toLowerCase()
+    const seen = new Set()
+    const list = []
+    for (const m of chatroomMembers) {
+      const name = m.name?.trim()
+      if (!name || seen.has(name.toLowerCase())) continue
+      if (q && !name.toLowerCase().includes(q)) continue
+      seen.add(name.toLowerCase())
+      list.push(m)
+    }
+    list.sort((a, b) => {
+      const as = a.name.toLowerCase().startsWith(q) ? 0 : 1
+      const bs = b.name.toLowerCase().startsWith(q) ? 0 : 1
+      return as - bs || a.name.localeCompare(b.name)
+    })
+    return list.slice(0, 6)
+  }, [mention, chatroomMembers])
+
+  const updateMention = (value, caret) => {
+    const before = value.slice(0, caret)
+    const match = before.match(/(^|\s)@([^@\n]{0,30})$/)
+    if (!match) {
+      setMention(null)
+      return
+    }
+    setMention({ start: caret - match[2].length - 1, query: match[2] })
+    setMentionIndex(0)
+  }
+
+  const handleDraftChange = (e) => {
+    setDraft(e.target.value)
+    updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length)
+  }
+
+  const selectMention = (member) => {
+    if (!mention) return
+    const input = inputRef.current
+    const caret = input?.selectionStart ?? draft.length
+    const before = draft.slice(0, mention.start)
+    const insert = `@${member.name.trim()} `
+    setDraft(`${before}${insert}${draft.slice(caret)}`)
+    setMention(null)
+    window.setTimeout(() => {
+      if (!input) return
+      input.focus()
+      const pos = before.length + insert.length
+      input.setSelectionRange(pos, pos)
+    }, 0)
+  }
+
+  const handleComposerKeyDown = (e) => {
+    if (mentionCandidates.length === 0) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setMentionIndex((i) => (i + 1) % mentionCandidates.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setMentionIndex((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length)
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault()
+      selectMention(mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)])
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      setMention(null)
+    }
+  }
+
+  const handleComposerKeyUp = (e) => {
+    if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab'].includes(e.key)) return
+    updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length)
   }
 
   const insertEmoji = (emoji) => {
@@ -416,7 +567,7 @@ export default function ChatroomPanel({
   if (!activeChatroom) {
     return (
       <div className="panel-card">
-        <div className="empty-state">No chatrooms available for this assignment yet.</div>
+        <div className="empty-state">No chatrooms available for this team room yet.</div>
       </div>
     )
   }
@@ -598,6 +749,7 @@ export default function ChatroomPanel({
             const isSearchMatch = searchQuery.trim() && matchedIdSet.has(msg.id)
             const isPulsing = highlightedMsgId === msg.id
             const isWheelAnnouncement = String(msg.content || '').startsWith('🎡 Spin the Wheel:')
+            const senderColor = colorFor(msg.sender_id, msg.sender_name)
 
             return (
               <div key={msg.id} className="chat-message-group">
@@ -625,10 +777,19 @@ export default function ChatroomPanel({
                     className={`chat-bubble-row ${isMine ? 'mine' : ''} ${isSearchMatch ? 'search-match' : ''
                       } ${isPulsing ? 'search-focus' : ''}`}
                   >
-                    <div className="chat-avatar">{msg.sender_initials || 'TM'}</div>
+                    <div
+                      className="chat-avatar"
+                      style={
+                        isMine
+                          ? undefined
+                          : { background: senderColor.bg, color: senderColor.fg, borderColor: senderColor.border }
+                      }
+                    >
+                      {msg.sender_initials || 'TM'}
+                    </div>
                     <div>
                       <div className="chat-meta">
-                        <strong>{isMine ? 'You' : msg.sender_name}</strong>
+                        <strong style={isMine ? undefined : { color: senderColor.fg }}>{isMine ? 'You' : msg.sender_name}</strong>
                         <span>{timeStr}</span>
                       </div>
                       {sticker ? (
@@ -654,7 +815,19 @@ export default function ChatroomPanel({
                           </div>
                         )
                       ) : (
-                        <div className="chat-bubble">{msg.content}</div>
+                        <div
+                          className="chat-bubble"
+                          style={
+                            isMine
+                              ? undefined
+                              : {
+                                  background: senderColor.bg,
+                                  borderLeft: `3px solid ${senderColor.fg}`,
+                                }
+                          }
+                        >
+                          {renderMessageText(msg.content)}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -667,11 +840,47 @@ export default function ChatroomPanel({
       </div>
 
       <form className="chat-composer" onSubmit={sendMessage}>
+        {mentionCandidates.length > 0 && (
+          <div className="chat-mention-popover" role="listbox" aria-label="Mention a member">
+            {mentionCandidates.map((m, i) => {
+              const color = colorFor(m.user_id, m.id, m.name)
+              return (
+                <button
+                  key={m.id || m.user_id || m.name}
+                  type="button"
+                  role="option"
+                  aria-selected={i === mentionIndex}
+                  className={`chat-mention-option ${i === mentionIndex ? 'active' : ''}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    selectMention(m)
+                  }}
+                  onMouseEnter={() => setMentionIndex(i)}
+                >
+                  <span
+                    className="chat-mention-avatar"
+                    style={{ background: color.bg, color: color.fg, borderColor: color.border }}
+                  >
+                    {m.initials || m.name?.slice(0, 2).toUpperCase() || 'M'}
+                  </span>
+                  <span className="chat-mention-name" style={{ color: color.fg }}>
+                    {m.name}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
         <input
           ref={inputRef}
-          placeholder={`Message #${activeChatroom.name}...`}
+          placeholder={`Message #${activeChatroom.name}... (type @ to mention)`}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={handleDraftChange}
+          onKeyDown={handleComposerKeyDown}
+          onKeyUp={handleComposerKeyUp}
+          onClick={(e) => updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+          onBlur={() => setMention(null)}
+          autoComplete="off"
         />
 
         <div className="chat-picker-wrap" ref={pickerRef}>
@@ -825,7 +1034,7 @@ export default function ChatroomPanel({
             <p>
               {matchingTag
                 ? `${chatroomMembers.length} ${chatroomMembers.length === 1 ? 'member' : 'members'} in the ${matchingTag.name} group.`
-                : `All ${chatroomMembers.length} ${chatroomMembers.length === 1 ? 'member' : 'members'} in this assignment room.`}
+                : `All ${chatroomMembers.length} ${chatroomMembers.length === 1 ? 'member' : 'members'} in this team room.`}
             </p>
 
             {chatroomMembers.length === 0 ? (
@@ -840,15 +1049,23 @@ export default function ChatroomPanel({
                   const isCrown = member.role === 'Leader'
                   return (
                     <div className="member-row" key={member.id || index}>
-                      <div className={`member-avatar tone-${index % 4}`}>
+                      <div
+                        className="member-avatar"
+                        style={{
+                          background: colorFor(member.user_id, member.id, member.name).bg,
+                          color: colorFor(member.user_id, member.id, member.name).fg,
+                        }}
+                      >
                         {member.initials || member.name?.slice(0, 2).toUpperCase() || 'M'}
                       </div>
                       <div className="member-meta">
                         <div className="member-name">
-                          <span>{member.name}</span>
+                          <span style={{ color: colorFor(member.user_id, member.id, member.name).fg, fontWeight: 700 }}>
+                            {member.name}
+                          </span>
                           {isCrown && (
-                            <span className="role-badge leader crown-badge" title="Crown (admin access)">
-                              <CrownIcon />
+                            <span className="role-badge leader admin-badge" title="Admin privileges">
+                              <AdminIcon />
                             </span>
                           )}
                           {you && <span className="you-tag">You</span>}

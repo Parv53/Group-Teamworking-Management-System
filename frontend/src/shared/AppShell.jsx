@@ -62,7 +62,7 @@ export default function AppShell({ children, activeNavOverride }) {
             <span className="nav-icon">
               <GridIcon />
             </span>
-            Assignments
+            Folder Directory
           </button>
           <button
             className={`nav-item ${activeNav === 'notifications' ? 'active' : ''}`}

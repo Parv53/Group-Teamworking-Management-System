@@ -5,7 +5,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CopyIcon,
-  CrownIcon,
+  AdminIcon,
   EditIcon,
   TrashIcon,
   UsersIcon,
@@ -23,7 +23,7 @@ const TAG_COLORS = [
   '#4f9d3b', // green
 ]
 
-const NO_ACCESS_TEXT = 'You do not have access to do this. Only members with a crown can.'
+const NO_ACCESS_TEXT = 'You do not have access to do this. Only members with admin privileges can.'
 
 function ColorPicker({ value, onChange }) {
   return (
@@ -216,7 +216,7 @@ export default function GroupMembersPanel({
   // ---------- Edit member ----------
 
   const openEditMember = (member) => {
-    // Only crown holders can edit tags (and crowns), including their own
+    // Only members with admin privileges can edit tags (and admin privileges), including their own
     if (!isAdmin) {
       setNoAccess(true)
       return
@@ -303,8 +303,8 @@ export default function GroupMembersPanel({
           <div className="member-name">
             <span>{member.name}</span>
             {isCrown && (
-              <span className="role-badge leader crown-badge" title="Crown (admin access)">
-                <CrownIcon />
+              <span className="role-badge leader admin-badge" title="Admin privileges">
+                <AdminIcon />
               </span>
             )}
             {you && <span className="you-tag">You</span>}
@@ -319,15 +319,17 @@ export default function GroupMembersPanel({
           </div>
           <div className="member-email">{member.email || 'No email listed'}</div>
         </div>
-        <button
-          type="button"
-          className="task-action-btn edit gm-edit-btn"
-          onClick={() => openEditMember(member)}
-          title={`Edit ${member.name}`}
-          aria-label={`Edit ${member.name}`}
-        >
-          <EditIcon />
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            className="task-action-btn edit gm-edit-btn"
+            onClick={() => openEditMember(member)}
+            title={`Edit ${member.name}`}
+            aria-label={`Edit ${member.name}`}
+          >
+            <EditIcon />
+          </button>
+        )}
       </div>
     )
   }
@@ -338,7 +340,7 @@ export default function GroupMembersPanel({
         <div>
           <h3>Group members</h3>
           <p>
-            {members.length} {members.length === 1 ? 'member' : 'members'} in this assignment room.
+            {members.length} {members.length === 1 ? 'member' : 'members'} in this team room.
           </p>
         </div>
         <div className="gm-head-actions">
@@ -449,7 +451,7 @@ export default function GroupMembersPanel({
             <h2 id="invite-member-title">Invite member</h2>
             <p>
               Scan the QR code or share the invite link to join{' '}
-              <strong>{assignmentTitle || 'this assignment room'}</strong>.
+              <strong>{assignmentTitle || 'this team room'}</strong>.
             </p>
 
             <div className="invite-qr-section">
@@ -709,15 +711,15 @@ export default function GroupMembersPanel({
               </p>
             )}
 
-            <div className="gm-crown-row">
-              <div className="gm-crown-text">
+            <div className="gm-admin-row">
+              <div className="gm-admin-text">
                 <strong>
-                  <span className="gm-crown-icon">
-                    <CrownIcon />
+                  <span className="gm-admin-icon">
+                    <AdminIcon />
                   </span>
-                  Crown (admin access)
+                  Crown
                 </strong>
-                <span>Can manage submissions, edit or delete the room, and edit everyone's tags.</span>
+                <span>Can manage submissions, edit or delete the team room, and edit everyone's tags.</span>
               </div>
               <button
                 type="button"
@@ -725,7 +727,7 @@ export default function GroupMembersPanel({
                 aria-checked={editIsCrown}
                 className={`gm-switch ${editIsCrown ? 'on' : ''}`}
                 onClick={handleCrownToggle}
-                aria-label="Toggle crown"
+                aria-label="Toggle crown (admin privileges)"
               >
                 <span />
               </button>
@@ -768,7 +770,7 @@ export default function GroupMembersPanel({
               <CloseIcon />
             </button>
             <span className="modal-icon">
-              <CrownIcon />
+              <AdminIcon />
             </span>
             <h2 id="no-access-title">No access</h2>
             <p>{NO_ACCESS_TEXT}</p>

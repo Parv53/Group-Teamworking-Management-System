@@ -59,9 +59,9 @@ export function LeaderIcon() {
   )
 }
 
-export function CrownIcon() {
+export function AdminIcon() {
   return (
-    <svg className="crown-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="admin-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d="m4 8 4.5 4L12 5l3.5 7L20 8l-2 10H6L4 8Z" />
       <path d="M6 21h12" />
     </svg>

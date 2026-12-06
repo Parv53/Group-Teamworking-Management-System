@@ -73,7 +73,7 @@ export async function listSubjects(user) {
 
 export async function createSubject(userId, { name, code }) {
   if (!name?.trim()) {
-    const err = new Error('Subject name is required')
+    const err = new Error('Folder name is required')
     err.status = 400
     throw err
   }
@@ -84,7 +84,7 @@ export async function createSubject(userId, { name, code }) {
       id: newId('subj'),
       owner_id: userId,
       name: name.trim(),
-      code: code?.trim() || 'New subject',
+      code: code?.trim() || '',
       color: COLORS[db.subjects.length % COLORS.length],
       created_at: new Date().toISOString(),
     }
@@ -98,7 +98,7 @@ export async function createSubject(userId, { name, code }) {
     .insert({
       owner_id: userId,
       name: name.trim(),
-      code: code?.trim() || 'New subject',
+      code: code?.trim() || '',
       color: COLORS[Math.floor(Math.random() * COLORS.length)],
     })
     .select()
@@ -169,7 +169,7 @@ export async function getAssignmentById(userOrId, assignmentId) {
     const db = readDb()
     const assignment = db.assignments.find((a) => a.id === assignmentId)
     if (!assignment) {
-      const err = new Error('Assignment not found')
+      const err = new Error('Team room not found')
       err.status = 404
       throw err
     }
@@ -192,7 +192,7 @@ export async function getAssignmentById(userOrId, assignmentId) {
     .eq('id', assignmentId)
     .single()
   if (error || !data) {
-    const err = new Error('Assignment not found')
+    const err = new Error('Team room not found')
     err.status = 404
     throw err
   }
@@ -208,7 +208,7 @@ export async function getAssignmentById(userOrId, assignmentId) {
 
 export async function createAssignment(user, { subject_id, title, description, due_date, status }) {
   if (!title?.trim()) {
-    const err = new Error('Assignment title is required')
+    const err = new Error('Team room title is required')
     err.status = 400
     throw err
   }
@@ -294,7 +294,7 @@ export async function updateAssignment(userOrId, assignmentId, updates) {
     const db = readDb()
     const idx = db.assignments.findIndex((a) => a.id === assignmentId)
     if (idx === -1) {
-      const err = new Error('Assignment not found')
+      const err = new Error('Team room not found')
       err.status = 404
       throw err
     }
@@ -357,7 +357,7 @@ export async function deleteAssignment(userId, assignmentId) {
     const db = readDb()
     const exists = db.assignments.some((a) => a.id === assignmentId)
     if (!exists) {
-      const err = new Error('Assignment not found')
+      const err = new Error('Team room not found')
       err.status = 404
       throw err
     }
@@ -396,7 +396,7 @@ export async function inviteMember(user, assignmentId, { name, email, role }) {
       (m) => m.assignment_id === assignmentId && email && m.email?.toLowerCase() === email.trim().toLowerCase(),
     )
     if (exists) {
-      const err = new Error('Member already in this assignment')
+      const err = new Error('Member already in this team room')
       err.status = 409
       throw err
     }
@@ -437,7 +437,7 @@ export async function joinAssignment(user, assignmentId) {
     const db = readDb()
     const assignment = db.assignments.find((a) => a.id === assignmentId)
     if (!assignment) {
-      const err = new Error('Assignment not found')
+      const err = new Error('Team room not found')
       err.status = 404
       throw err
     }
@@ -499,13 +499,13 @@ function leaveBlockReason(assignment, members, me) {
   if (members.length <= 1) {
     return {
       code: 'ONLY_MEMBER',
-      message: `You are the only member of "${assignment.title}". Invite and crown someone else first, or delete the assignment instead.`,
+      message: `You are the only member of "${assignment.title}". Invite and give admin privileges to someone else first, or delete the team room instead.`,
     }
   }
   if (me.role === 'Leader' && members.filter((m) => m.role === 'Leader').length <= 1) {
     return {
       code: 'LAST_CROWN',
-      message: `You are the only crown holder in "${assignment.title}". Please crown another member in order to leave.`,
+      message: `You are the only member with admin privileges in "${assignment.title}". Please give admin privileges to another member in order to leave.`,
     }
   }
   return null
@@ -563,7 +563,7 @@ export async function leaveSubject(user, subjectId) {
     .eq('id', subjectId)
     .maybeSingle()
   if (subjErr) throw subjErr
-  if (!subject) throw httpError(404, 'Subject not found')
+  if (!subject) throw httpError(404, 'Folder not found')
 
   const myIds = new Set(await getMyAssignmentIds(user))
   const { data: assignmentRows, error: asgErr } = await supabase
@@ -575,7 +575,7 @@ export async function leaveSubject(user, subjectId) {
   const mine = allAssignments.filter((a) => myIds.has(a.id))
   const isOwner = subject.owner_id === user.id
 
-  if (mine.length === 0 && !isOwner) throw httpError(404, 'You are not part of this subject')
+  if (mine.length === 0 && !isOwner) throw httpError(404, 'You are not part of this folder')
 
   const { data: memberRows, error: memErr } = allAssignments.length
     ? await supabase.from('members').select('*').in('assignment_id', allAssignments.map((a) => a.id))
@@ -596,7 +596,7 @@ export async function leaveSubject(user, subjectId) {
   if (onlyMemberRooms.length > 0) {
     const err = httpError(
       400,
-      `You are the only member of: ${onlyMemberRooms.join(', ')}. Invite and crown someone else first, or delete the assignment.`,
+      `You are the only member of: ${onlyMemberRooms.join(', ')}. Invite and give admin privileges to someone else first, or delete the team room.`,
     )
     err.code = 'ONLY_MEMBER'
     throw err
@@ -604,7 +604,7 @@ export async function leaveSubject(user, subjectId) {
   if (lastCrownRooms.length > 0) {
     const err = httpError(
       400,
-      `You are the only crown holder in: ${lastCrownRooms.join(', ')}. Please crown another member in each of these assignments in order to leave this subject.`,
+      `You are the only member with admin privileges in: ${lastCrownRooms.join(', ')}. Please give admin privileges to another member in each of these team rooms in order to leave this folder.`,
     )
     err.code = 'LAST_CROWN'
     throw err

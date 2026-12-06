@@ -187,7 +187,7 @@ export async function updateMember(user, assignmentId, memberId, { tag_id, role 
     if (role === 'Member') {
       const crownCount = ctx.members.filter((m) => m.role === 'Leader').length
       if (crownCount <= 1) {
-        throw httpError(400, 'At least one member must keep the crown.')
+        throw httpError(400, 'At least one member must keep admin privileges.')
       }
     }
     payload.role = role

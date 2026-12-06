@@ -289,7 +289,7 @@ export async function notifyLeftAssignment({ assignment, leaverId, leaverName })
   return createNotifications(
     leaderIds.map((uid) => ({
       user_id: uid,
-      title: 'Member left assignment',
+      title: 'Member left team room',
       message: `${leaverName || 'A member'} left ${assignment.title}.`,
       link: `/assignments/${assignment.id}?tab=members`,
     })),
@@ -302,8 +302,8 @@ export async function notifyLeftSubject({ subject, assignmentIds, leaverId, leav
   return createNotifications(
     leaderIds.map((uid) => ({
       user_id: uid,
-      title: 'Member left subject',
-      message: `${leaverName || 'A member'} left the subject ${subject.name}.`,
+      title: 'Member left folder',
+      message: `${leaverName || 'A member'} left the folder ${subject.name}.`,
       link: `/assignments?subjectId=${subject.id}`,
     })),
   )

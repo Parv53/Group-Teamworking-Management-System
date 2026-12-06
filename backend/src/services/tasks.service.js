@@ -9,7 +9,7 @@ const VALID_STATUSES = new Set(['To do', 'In progress', 'Done'])
 
 async function getAssignmentAccess(user, assignmentId) {
   if (!assignmentId) {
-    const err = new Error('Assignment ID is required')
+    const err = new Error('Team room ID is required')
     err.status = 400
     throw err
   }
@@ -28,7 +28,7 @@ async function getAssignmentAccess(user, assignmentId) {
     const db = readDb()
     const assignment = db.assignments.find((a) => a.id === assignmentId)
     if (!assignment) {
-      const err = new Error('Assignment not found')
+      const err = new Error('Team room not found')
       err.status = 404
       throw err
     }
@@ -40,7 +40,7 @@ async function getAssignmentAccess(user, assignmentId) {
     )
     const isMember = assignment.created_by === user?.id || Boolean(me)
     if (!isMember) {
-      const err = new Error('You do not have access to this assignment')
+      const err = new Error('You do not have access to this team room')
       err.status = 403
       throw err
     }
@@ -57,7 +57,7 @@ async function getAssignmentAccess(user, assignmentId) {
   if (memErr) throw memErr
 
   if (!assignment) {
-    const err = new Error('Assignment not found')
+    const err = new Error('Team room not found')
     err.status = 404
     throw err
   }
@@ -71,7 +71,7 @@ async function getAssignmentAccess(user, assignmentId) {
   const isMember = assignment.created_by === user?.id || Boolean(me)
 
   if (!isMember) {
-    const err = new Error('You do not have access to this assignment')
+    const err = new Error('You do not have access to this team room')
     err.status = 403
     throw err
   }
@@ -199,11 +199,6 @@ export async function updateTask(user, taskId, updates) {
     }
     const previous = db.tasks[idx]
     const access = await getAssignmentAccess(user, previous.assignment_id)
-    if (!access.isAdmin && !isOwnTask(previous, access.callerNames)) {
-      const err = new Error('You can only edit tasks assigned to you.')
-      err.status = 403
-      throw err
-    }
     db.tasks[idx] = { ...previous, ...payload }
     writeDb(db)
     const updated = db.tasks[idx]
@@ -241,11 +236,6 @@ export async function updateTask(user, taskId, updates) {
   }
 
   const access = await getAssignmentAccess(user, existing.assignment_id)
-  if (!access.isAdmin && !isOwnTask(existing, access.callerNames)) {
-    const err = new Error('You can only edit tasks assigned to you.')
-    err.status = 403
-    throw err
-  }
 
   const { data, error } = await supabase
     .from('tasks')
@@ -284,11 +274,6 @@ export async function deleteTask(user, taskId) {
       throw err
     }
     const access = await getAssignmentAccess(user, existing.assignment_id)
-    if (!access.isAdmin && !isOwnTask(existing, access.callerNames)) {
-      const err = new Error('You can only delete tasks assigned to you.')
-      err.status = 403
-      throw err
-    }
     db.tasks = db.tasks.filter((t) => t.id !== taskId)
     writeDb(db)
     return { ok: true }
@@ -308,11 +293,6 @@ export async function deleteTask(user, taskId) {
   }
 
   const access = await getAssignmentAccess(user, existing.assignment_id)
-  if (!access.isAdmin && !isOwnTask(existing, access.callerNames)) {
-    const err = new Error('You can only delete tasks assigned to you.')
-    err.status = 403
-    throw err
-  }
 
   const { error } = await supabase.from('tasks').delete().eq('id', taskId)
   if (error) throw error
