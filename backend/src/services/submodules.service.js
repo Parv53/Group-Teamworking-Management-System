@@ -1,38 +1,154 @@
 import { supabase } from '../config/supabase.js'
 import { newId, readDb, writeDb } from '../config/localStore.js'
 
+const STICKER_LABELS = {
+  great_job: 'Great Job!',
+  on_it: 'On It!',
+  ship_it: 'Ship It!',
+  need_help: 'Need Help',
+  approved: 'Approved',
+  coffee_break: 'Coffee Break',
+  deadline_alert: 'Deadline Alert',
+  big_brain: 'Big Brain',
+}
+
+function formatMessageText(content) {
+  const text = String(content || '').trim()
+  const match = text.match(/^\[sticker:([a-z0-9_]+)\]$/i)
+  if (match) {
+    const label = STICKER_LABELS[match[1].toLowerCase()] || match[1].replace(/_/g, ' ')
+    return `[Sticker: ${label}]`
+  }
+  return text
+}
+
 function toInitials(name) {
   const parts = String(name || 'User').trim().split(/\s+/)
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
 
-export async function listByAssignment(assignmentId) {
+function sortSubmodulesMainFirst(list) {
+  return [...list].sort((a, b) => {
+    const aMain = a.name?.trim().toLowerCase() === 'main chatroom'
+    const bMain = b.name?.trim().toLowerCase() === 'main chatroom'
+    if (aMain && !bMain) return -1
+    if (!aMain && bMain) return 1
+    return new Date(a.created_at || 0) - new Date(b.created_at || 0)
+  })
+}
+
+export async function listByAssignment(assignmentId, userId = null) {
   if (!supabase) {
     const db = readDb()
-    return db.submodules
+    let changed = false
+    for (const sub of db.submodules) {
+      if (sub.assignment_id === assignmentId && sub.name === 'General Planning') {
+        sub.name = 'Main Chatroom'
+        sub.description = 'Main discussion room for all members'
+        changed = true
+      }
+    }
+    if (changed) writeDb(db)
+
+    const subs = db.submodules
       .filter((s) => s.assignment_id === assignmentId)
       .map((sub) => {
         const msgs = db.messages.filter((m) => m.submodule_id === sub.id)
+        const last = msgs[msgs.length - 1] || null
         return {
           ...sub,
           message_count: msgs.length,
-          last_message: msgs[msgs.length - 1] || null,
+          last_message: last ? { ...last, content: formatMessageText(last.content) } : null,
         }
       })
+    return sortSubmodulesMainFirst(subs)
   }
 
-  const { data, error } = await supabase
-    .from('submodules')
-    .select('*, messages(id, content, sender_name, created_at)')
-    .eq('assignment_id', assignmentId)
-    .order('created_at', { ascending: true })
+  const [{ data, error }, { data: tags }] = await Promise.all([
+    supabase
+      .from('submodules')
+      .select('*, messages(id, content, sender_name, created_at)')
+      .eq('assignment_id', assignmentId)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('member_tags')
+      .select('*')
+      .eq('assignment_id', assignmentId)
+      .order('created_at', { ascending: true }),
+  ])
   if (error) throw error
-  return (data || []).map((sub) => ({
-    ...sub,
-    message_count: sub.messages?.length || 0,
-    last_message: sub.messages?.[sub.messages.length - 1] || null,
-  }))
+
+  let rows = data || []
+
+  // Migrate any legacy "General Planning" chatroom to "Main Chatroom"
+  const legacyGeneral = rows.find((s) => s.name?.trim().toLowerCase() === 'general planning')
+  const hasMain = rows.some((s) => s.name?.trim().toLowerCase() === 'main chatroom')
+  if (legacyGeneral && !hasMain) {
+    const { data: renamed } = await supabase
+      .from('submodules')
+      .update({
+        name: 'Main Chatroom',
+        description: 'Main discussion room for all members',
+      })
+      .eq('id', legacyGeneral.id)
+      .select('*, messages(id, content, sender_name, created_at)')
+      .single()
+    if (renamed) {
+      rows = rows.map((s) => (s.id === legacyGeneral.id ? renamed : s))
+    }
+  } else if (!legacyGeneral && !hasMain) {
+    const { data: createdMain, error: mainErr } = await supabase
+      .from('submodules')
+      .insert({
+        assignment_id: assignmentId,
+        name: 'Main Chatroom',
+        description: 'Main discussion room for all members',
+      })
+      .select('*, messages(id, content, sender_name, created_at)')
+      .single()
+    if (mainErr) {
+      console.error('Failed to auto-create Main Chatroom:', mainErr)
+    } else if (createdMain) {
+      rows = [createdMain, ...rows]
+    }
+  }
+
+  // Ensure every existing group (tag) has a chatroom
+  const existingNames = new Set(rows.map((s) => s.name?.trim().toLowerCase()))
+  const missingTags = (tags || []).filter(
+    (tag) => tag?.name && !existingNames.has(tag.name.trim().toLowerCase()),
+  )
+  if (missingTags.length > 0) {
+    const payload = missingTags.map((tag) => ({
+      assignment_id: assignmentId,
+      name: tag.name.trim(),
+      description: `Group chatroom for ${tag.name.trim()} members`,
+    }))
+    const { data: createdGroupSubs, error: groupSubErr } = await supabase
+      .from('submodules')
+      .insert(payload)
+      .select('*, messages(id, content, sender_name, created_at)')
+    if (groupSubErr) {
+      console.error('Failed to auto-create group chatrooms:', groupSubErr)
+    } else if (createdGroupSubs?.length) {
+      rows = [...rows, ...createdGroupSubs]
+    }
+  }
+
+  const mapped = rows.map((sub) => {
+    const sortedMsgs = [...(sub.messages || [])].sort(
+      (a, b) => new Date(a.created_at) - new Date(b.created_at),
+    )
+    const last = sortedMsgs[sortedMsgs.length - 1] || null
+    return {
+      ...sub,
+      message_count: sortedMsgs.length,
+      last_message: last ? { ...last, content: formatMessageText(last.content) } : null,
+    }
+  })
+
+  return sortSubmodulesMainFirst(mapped)
 }
 
 export async function createSubmodule(user, { assignment_id, name, description }) {
@@ -119,4 +235,166 @@ export async function postMessage(user, submoduleId, { content }) {
     .single()
   if (error) throw error
   return data
+}
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her', 'was', 'one',
+  'our', 'out', 'has', 'have', 'been', 'will', 'with', 'this', 'that', 'from', 'they', 'what',
+  'when', 'where', 'which', 'their', 'there', 'about', 'would', 'could', 'should', 'into',
+  'just', 'like', 'make', 'more', 'some', 'than', 'them', 'then', 'very', 'well', 'also',
+  'okay', 'yeah', 'sure', 'guys', 'team', 'hello', 'hey', 'hi', 'good', 'thanks', 'thank',
+])
+
+function buildLocalChatSummary({ submodule, messages }) {
+  const name = submodule?.name || 'Chatroom'
+  if (!messages.length) {
+    return {
+      source: 'built-in',
+      overview: `No messages have been posted in #${name} yet.`,
+      highlights: [],
+      actionItems: [],
+      openQuestions: [],
+      topics: [],
+      participants: [],
+      messageCount: 0,
+    }
+  }
+
+  const participantCounts = new Map()
+  const keywordCounts = new Map()
+  const actionItems = []
+  const openQuestions = []
+  const highlightCandidates = []
+
+  const actionPattern =
+    /\b(will|let's|lets|need to|needs to|should|must|todo|to-do|task|assign|due|deadline|submit|upload|finish|complete|handle|work on|prepare|review|update|fix|send|create|make sure)\b/i
+
+  for (const msg of messages) {
+    const sender = msg.sender_name || 'Member'
+    participantCounts.set(sender, (participantCounts.get(sender) || 0) + 1)
+
+    const text = formatMessageText(msg.content)
+    const isSticker = /^\[Sticker:/i.test(text)
+    if (isSticker) continue
+
+    const words = text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 4 && !STOP_WORDS.has(w))
+
+    for (const w of words) {
+      keywordCounts.set(w, (keywordCounts.get(w) || 0) + 1)
+    }
+
+    if (text.includes('?') && openQuestions.length < 5) {
+      openQuestions.push(`${sender}: ${text}`)
+    }
+
+    if (actionPattern.test(text) && actionItems.length < 5) {
+      actionItems.push(`${sender}: ${text}`)
+    }
+
+    if (text.length >= 18) {
+      highlightCandidates.push({ sender, text, score: Math.min(text.length, 160) })
+    }
+  }
+
+  const participants = [...participantCounts.entries()]
+    .map(([participant, count]) => ({ name: participant, count }))
+    .sort((a, b) => b.count - a.count)
+
+  const topics = [...keywordCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([word]) => word)
+
+  const highlights = [...highlightCandidates]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+    .map((h) => `${h.sender}: ${h.text}`)
+
+  const firstDate = new Date(messages[0].created_at).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  })
+  const lastDate = new Date(messages[messages.length - 1].created_at).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  })
+  const dateSpan = firstDate === lastDate ? `on ${firstDate}` : `from ${firstDate} to ${lastDate}`
+  const topicText = topics.length > 0 ? ` Key topics include ${topics.slice(0, 4).join(', ')}.` : ''
+
+  return {
+    source: 'built-in',
+    overview: `${messages.length} ${messages.length === 1 ? 'message' : 'messages'} exchanged by ${participants.length} ${participants.length === 1 ? 'member' : 'members'} in #${name} ${dateSpan}.${topicText}`,
+    highlights,
+    actionItems,
+    openQuestions,
+    topics,
+    participants,
+    messageCount: messages.length,
+  }
+}
+
+async function generateGeminiSummary({ submodule, messages, fallback }) {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim()
+  if (!apiKey || messages.length === 0) return null
+
+  const transcript = messages
+    .slice(-80)
+    .map((m) => `${m.sender_name || 'Member'}: ${formatMessageText(m.content)}`)
+    .join('\n')
+
+  const prompt = [
+    `Summarize the following team chatroom ("#${submodule?.name || 'Chatroom'}") concisely.`,
+    `Return ONLY valid JSON with keys:`,
+    `{ "overview": string, "highlights": string[], "actionItems": string[], "openQuestions": string[] }`,
+    `Keep each item brief and grounded strictly in the messages below:`,
+    transcript,
+  ].join('\n\n')
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      },
+    )
+    if (!res.ok) return null
+    const json = await res.json()
+    const raw = json?.candidates?.[0]?.content?.parts?.[0]?.text
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return {
+      source: 'gemini',
+      overview: parsed.overview || fallback.overview,
+      highlights: Array.isArray(parsed.highlights) ? parsed.highlights.slice(0, 5) : fallback.highlights,
+      actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.slice(0, 5) : fallback.actionItems,
+      openQuestions: Array.isArray(parsed.openQuestions) ? parsed.openQuestions.slice(0, 5) : fallback.openQuestions,
+      topics: fallback.topics,
+      participants: fallback.participants,
+      messageCount: fallback.messageCount,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function summarizeChatroom(submoduleId) {
+  const { submodule, messages } = await listMessages(submoduleId)
+  if (!submodule) {
+    const err = new Error('Chatroom not found')
+    err.status = 404
+    throw err
+  }
+
+  const fallback = buildLocalChatSummary({ submodule, messages })
+  const aiResult = await generateGeminiSummary({ submodule, messages, fallback })
+  return aiResult || fallback
 }

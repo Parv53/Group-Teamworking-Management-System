@@ -58,6 +58,26 @@ export async function createTag(user, assignmentId, { name, color }) {
     .select()
     .single()
   if (error) handleDuplicate(error)
+
+  // Automatically create a dedicated chatroom for this group
+  const { data: existingSubs } = await supabase
+    .from('submodules')
+    .select('id, name')
+    .eq('assignment_id', assignmentId)
+  const hasChatroom = (existingSubs || []).some(
+    (s) => s.name?.trim().toLowerCase() === tagName.toLowerCase(),
+  )
+  if (!hasChatroom) {
+    const { error: subErr } = await supabase.from('submodules').insert({
+      assignment_id: assignmentId,
+      name: tagName,
+      description: `Group chatroom for ${tagName} members`,
+    })
+    if (subErr) {
+      console.error('Failed to create group chatroom:', subErr)
+    }
+  }
+
   return data
 }
 
@@ -86,6 +106,28 @@ export async function updateTag(user, assignmentId, tagId, updates) {
     .select()
     .single()
   if (error) handleDuplicate(error)
+
+  if (payload.name && payload.name.toLowerCase() !== current.name.toLowerCase()) {
+    const { data: existingSubs } = await supabase
+      .from('submodules')
+      .select('id, name')
+      .eq('assignment_id', assignmentId)
+    const matchingSub = (existingSubs || []).find(
+      (s) =>
+        s.name?.trim().toLowerCase() === current.name.trim().toLowerCase() &&
+        s.name?.trim().toLowerCase() !== 'main chatroom',
+    )
+    if (matchingSub) {
+      await supabase
+        .from('submodules')
+        .update({
+          name: payload.name,
+          description: `Group chatroom for ${payload.name} members`,
+        })
+        .eq('id', matchingSub.id)
+    }
+  }
+
   return data
 }
 
@@ -93,7 +135,8 @@ export async function deleteTag(user, assignmentId, tagId) {
   await assertAdmin(user, assignmentId)
 
   const existing = await loadTags(assignmentId)
-  if (!existing.some((t) => t.id === tagId)) throw httpError(404, 'Tag not found')
+  const targetTag = existing.find((t) => t.id === tagId)
+  if (!targetTag) throw httpError(404, 'Tag not found')
 
   // members.tag_id is ON DELETE SET NULL, so members go back to "no tag"
   const { error } = await supabase
@@ -102,6 +145,20 @@ export async function deleteTag(user, assignmentId, tagId) {
     .eq('id', tagId)
     .eq('assignment_id', assignmentId)
   if (error) throw error
+
+  const { data: existingSubs } = await supabase
+    .from('submodules')
+    .select('id, name')
+    .eq('assignment_id', assignmentId)
+  const matchingSub = (existingSubs || []).find(
+    (s) =>
+      s.name?.trim().toLowerCase() === targetTag.name.trim().toLowerCase() &&
+      s.name?.trim().toLowerCase() !== 'main chatroom',
+  )
+  if (matchingSub) {
+    await supabase.from('submodules').delete().eq('id', matchingSub.id)
+  }
+
   return { ok: true }
 }
 

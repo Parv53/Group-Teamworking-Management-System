@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '@/shared/api.js'
 import { useAuth } from '@/shared/AuthContext.jsx'
 import AppShell from '@/shared/AppShell.jsx'
+import { formatChatDateLabel, getLocalDateKey, parseSticker } from './chatUtils.js'
 
 export default function SubmoduleChatPage() {
   const { assignmentId, submoduleId } = useParams()
@@ -85,26 +86,55 @@ export default function SubmoduleChatPage() {
                 No messages in this channel yet. Start the conversation below!
               </div>
             ) : (
-              messages.map((msg) => {
-                const isMine =
-                  msg.sender_id === profile?.id || msg.sender_name === profile?.full_name
-                const timeStr = new Date(msg.created_at).toLocaleTimeString([], {
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })
-                return (
-                  <div key={msg.id} className={`chat-bubble-row ${isMine ? 'mine' : ''}`}>
-                    <div className="chat-avatar">{msg.sender_initials || 'TM'}</div>
-                    <div>
-                      <div className="chat-meta">
-                        <strong>{isMine ? 'You' : msg.sender_name}</strong>
-                        <span>{timeStr}</span>
+              (() => {
+                let lastDateKey = null
+                return messages.map((msg) => {
+                  const isMine =
+                    msg.sender_id === profile?.id || msg.sender_name === profile?.full_name
+                  const timeStr = new Date(msg.created_at).toLocaleTimeString([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })
+                  const dateKey = getLocalDateKey(msg.created_at)
+                  const showDateDivider = dateKey !== lastDateKey
+                  lastDateKey = dateKey
+                  const sticker = parseSticker(msg.content)
+
+                  return (
+                    <div key={msg.id} className="chat-message-group">
+                      {showDateDivider && (
+                        <div className="chat-date-divider" role="separator">
+                          <span>{formatChatDateLabel(msg.created_at)}</span>
+                        </div>
+                      )}
+                      <div className={`chat-bubble-row ${isMine ? 'mine' : ''}`}>
+                        <div className="chat-avatar">{msg.sender_initials || 'TM'}</div>
+                        <div>
+                          <div className="chat-meta">
+                            <strong>{isMine ? 'You' : msg.sender_name}</strong>
+                            <span>{timeStr}</span>
+                          </div>
+                          {sticker ? (
+                            <div
+                              className="chat-sticker-card"
+                              style={{
+                                background: sticker.bg,
+                                borderColor: sticker.border,
+                                color: sticker.color,
+                              }}
+                            >
+                              <span className="chat-sticker-emoji">{sticker.emoji}</span>
+                              <span className="chat-sticker-label">{sticker.label}</span>
+                            </div>
+                          ) : (
+                            <div className="chat-bubble">{msg.content}</div>
+                          )}
+                        </div>
                       </div>
-                      <div className="chat-bubble">{msg.content}</div>
                     </div>
-                  </div>
-                )
-              })
+                  )
+                })
+              })()
             )}
             <div ref={bottomRef} />
           </div>

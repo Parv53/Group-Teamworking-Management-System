@@ -212,8 +212,8 @@ export async function createAssignment(user, { subject_id, title, description, d
     db.submodules.push({
       id: newId('sub'),
       assignment_id: assignmentId,
-      name: 'General Planning',
-      description: 'Kickoff discussion and task coordination',
+      name: 'Main Chatroom',
+      description: 'Main discussion room for all members',
       created_at: new Date().toISOString(),
     })
     writeDb(db)
@@ -247,8 +247,8 @@ export async function createAssignment(user, { subject_id, title, description, d
 
   await supabase.from('submodules').insert({
     assignment_id: data.id,
-    name: 'General Planning',
-    description: 'Kickoff discussion and task coordination',
+    name: 'Main Chatroom',
+    description: 'Main discussion room for all members',
     created_by: user.id,
   })
 

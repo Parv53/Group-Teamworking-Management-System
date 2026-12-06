@@ -287,6 +287,18 @@ export default function AssignmentRoomPage() {
     })
   }
 
+  const handleTagsChange = async (nextTags) => {
+    setTags(nextTags)
+    try {
+      const subRes = await api(`/submodules/assignment/${assignmentId}`)
+      const subs = subRes.submodules || []
+      setSubmodules(subs)
+      setActiveChatroomId((prev) => (prev && subs.some((s) => s.id === prev) ? prev : subs[0]?.id || null))
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
   const handleMessagePosted = (chatroomId, message) => {
     setSubmodules((prev) =>
       prev.map((sub) =>
@@ -327,6 +339,18 @@ export default function AssignmentRoomPage() {
   const members = assignment.members || []
   const roleLabel = assignment.role || 'Member'
   const isAdmin = roleLabel === 'Leader' // crown = admin access
+  const tagByLowerName = new Map(
+    (tags || [])
+      .filter((t) => t?.name)
+      .map((t) => [t.name.trim().toLowerCase(), t]),
+  )
+  const generalChatrooms = submodules.filter(
+    (sub) => !tagByLowerName.has(sub.name?.trim().toLowerCase() || ''),
+  )
+  const groupChatrooms = submodules.filter((sub) =>
+    tagByLowerName.has(sub.name?.trim().toLowerCase() || ''),
+  )
+  const visibleSubmodules = [...generalChatrooms, ...groupChatrooms]
   const isSubmitted =
     requirements.length > 0
       ? requirements.every((r) => r.is_completed)
@@ -359,7 +383,8 @@ export default function AssignmentRoomPage() {
             : '1'
 
   const reqsDone = requirements.filter((r) => r.is_completed).length
-  const activeChatroom = submodules.find((s) => s.id === activeChatroomId) || submodules[0] || null
+  const activeChatroom =
+    visibleSubmodules.find((s) => s.id === activeChatroomId) || visibleSubmodules[0] || null
   const { dueText, countdownText, tone } = getCountdownInfo(assignment.due_date, isSubmitted, now)
 
   return (
@@ -540,12 +565,12 @@ export default function AssignmentRoomPage() {
 
             {chatMenuOpen && (
               <div className="tab-dropdown-menu" role="menu" aria-label="Select chatroom">
-                <div className="tab-dropdown-heading">Chatrooms ({submodules.length})</div>
-                {submodules.length === 0 ? (
+                <div className="tab-dropdown-heading">Chatrooms ({visibleSubmodules.length})</div>
+                {visibleSubmodules.length === 0 ? (
                   <div className="tab-dropdown-empty">No chatrooms yet</div>
                 ) : (
                   <div className="tab-dropdown-list">
-                    {submodules.map((sub) => {
+                    {generalChatrooms.map((sub) => {
                       const isSelected = activeChatroom?.id === sub.id
                       return (
                         <button
@@ -560,10 +585,46 @@ export default function AssignmentRoomPage() {
                           }}
                         >
                           <span className="tab-dropdown-name"># {sub.name}</span>
-                          <span className="tab-count">{sub.message_count ?? 0}</span>
                         </button>
                       )
                     })}
+
+                    {groupChatrooms.length > 0 && (
+                      <>
+                        <div className="tab-dropdown-divider" />
+                        <div className="tab-dropdown-heading">
+                          Group Chatrooms ({groupChatrooms.length})
+                        </div>
+                        {groupChatrooms.map((sub) => {
+                          const isSelected = activeChatroom?.id === sub.id
+                          const groupTag = tagByLowerName.get(sub.name?.trim().toLowerCase() || '')
+                          return (
+                            <button
+                              key={sub.id}
+                              type="button"
+                              role="menuitem"
+                              className={`tab-dropdown-item ${isSelected ? 'selected' : ''}`}
+                              onClick={() => {
+                                setActiveChatroomId(sub.id)
+                                setActiveTab('chatrooms')
+                                setChatMenuOpen(false)
+                              }}
+                            >
+                              <span className="tab-dropdown-name">
+                                {groupTag && (
+                                  <span
+                                    className="tab-dropdown-dot"
+                                    style={{ background: groupTag.color }}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                # {sub.name}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -649,7 +710,12 @@ export default function AssignmentRoomPage() {
 
         {activeTab === 'chatrooms' && (
           <ChatroomPanel
+            assignmentId={assignmentId}
             activeChatroom={activeChatroom}
+            members={members}
+            tags={tags}
+            tasks={tasks}
+            onTasksChange={setTasks}
             onMessagePosted={handleMessagePosted}
           />
         )}
@@ -678,7 +744,7 @@ export default function AssignmentRoomPage() {
             currentUserId={profile?.id}
             currentUserEmail={profile?.email}
             onMembersChange={handleMembersChange}
-            onTagsChange={setTags}
+            onTagsChange={handleTagsChange}
           />
         )}
 
