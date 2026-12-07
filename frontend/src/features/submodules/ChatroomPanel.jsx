@@ -65,6 +65,10 @@ export default function ChatroomPanel({
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
 
+  // "Typing..." indicator
+  const [typingNames, setTypingNames] = useState([])
+  const lastTypingSentRef = useRef(0)
+
   // @mention picker
   const [mention, setMention] = useState(null) // { start, query } | null
   const [mentionIndex, setMentionIndex] = useState(0)
@@ -233,6 +237,53 @@ export default function ChatroomPanel({
     return () => window.clearInterval(timer)
   }, [chatroomId, loadMessages])
 
+  // Poll who else is typing in this chatroom.
+  useEffect(() => {
+    setTypingNames([])
+    lastTypingSentRef.current = 0
+    if (!chatroomId) return undefined
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const res = await api(`/submodules/${chatroomId}/typing`)
+        if (!cancelled) {
+          setTypingNames((prev) => {
+            const next = res.typing || []
+            return prev.length === next.length && prev.every((n, i) => n === next[i]) ? prev : next
+          })
+        }
+      } catch {
+        // ignore: the indicator is best-effort
+      }
+    }
+    poll()
+    const timer = window.setInterval(poll, 2000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [chatroomId])
+
+  const typingLabel =
+    typingNames.length === 0
+      ? ''
+      : typingNames.length === 1
+        ? `${typingNames[0]} is typing…`
+        : typingNames.length === 2
+          ? `${typingNames[0]} and ${typingNames[1]} are typing…`
+          : 'Several people are typing…'
+
+  // Keep the bubble in view if the reader is already at the bottom of the chat.
+  useEffect(() => {
+    if (!typingLabel) return
+    const el = bottomRef.current
+    const scroller = el?.parentElement
+    if (!scroller) return
+    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    }
+  }, [typingLabel])
+
   useEffect(() => {
     const switchedRoom = prevChatroomIdRef.current !== chatroomId
     const addedMessage = messages.length > prevMsgCountRef.current
@@ -342,6 +393,7 @@ export default function ChatroomPanel({
     if (msg) {
       setDraft('')
       setMention(null)
+      lastTypingSentRef.current = 0
       setPickerOpen(false)
     }
   }
@@ -378,8 +430,18 @@ export default function ChatroomPanel({
     setMentionIndex(0)
   }
 
+  // Tell the server we're typing (at most once every 2.5s while the draft is non-empty).
+  const notifyTyping = (value) => {
+    if (!chatroomId || !value.trim()) return
+    const now = Date.now()
+    if (now - lastTypingSentRef.current < 2500) return
+    lastTypingSentRef.current = now
+    api(`/submodules/${chatroomId}/typing`, { method: 'POST' }).catch(() => {})
+  }
+
   const handleDraftChange = (e) => {
     setDraft(e.target.value)
+    notifyTyping(e.target.value)
     updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length)
   }
 
@@ -835,6 +897,16 @@ export default function ChatroomPanel({
               </div>
             )
           })
+        )}
+        {typingLabel && (
+          <div className="chat-typing" role="status" aria-live="polite">
+            <div className="chat-typing-bubble" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </div>
+            <em>{typingLabel}</em>
+          </div>
         )}
         <div ref={bottomRef} />
       </div>

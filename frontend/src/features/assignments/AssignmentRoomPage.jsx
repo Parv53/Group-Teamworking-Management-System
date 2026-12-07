@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '@/shared/api.js'
+import { playNotificationSound } from '@/shared/notifySound.js'
 import { useAuth } from '@/shared/AuthContext.jsx'
 import AppShell from '@/shared/AppShell.jsx'
 import {
@@ -137,6 +138,78 @@ export default function AssignmentRoomPage() {
   useEffect(() => {
     activeChatroomIdRef.current = activeChatroomId
   }, [activeChatroomId])
+
+  // ---------- Unread messages (red circle + sound) ----------
+  // Unread state is saved on the server, so it survives refreshes and works across devices.
+  const [unreadCounts, setUnreadCounts] = useState({})
+  const [pageVisible, setPageVisible] = useState(() => !document.hidden)
+  const viewingChatroomId = activeTab === 'chatrooms' && pageVisible ? activeChatroomId : null
+  const viewingChatroomRef = useRef(null)
+  const prevUnreadRef = useRef(null)
+
+  useEffect(() => {
+    viewingChatroomRef.current = viewingChatroomId
+  }, [viewingChatroomId])
+
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(!document.hidden)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  const markChatroomRead = useCallback(async (chatroomId) => {
+    try {
+      await api(`/submodules/${chatroomId}/read`, { method: 'POST' })
+    } catch (err) {
+      console.error(err)
+    }
+  }, [])
+
+  // Looking at a chatroom marks it as read.
+  useEffect(() => {
+    if (!viewingChatroomId) return
+    setUnreadCounts((prev) =>
+      prev[viewingChatroomId] ? { ...prev, [viewingChatroomId]: 0 } : prev,
+    )
+    markChatroomRead(viewingChatroomId)
+  }, [viewingChatroomId, markChatroomRead])
+
+  // Poll unread counts; chime when a chatroom you are NOT viewing receives new messages.
+  useEffect(() => {
+    if (!assignmentId) return undefined
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const res = await api(`/submodules/assignment/${assignmentId}/unread`)
+        if (cancelled) return
+        const raw = res.unread || {}
+        const viewing = viewingChatroomRef.current
+        const prev = prevUnreadRef.current
+        const next = {}
+        let shouldPlay = false
+        for (const [id, count] of Object.entries(raw)) {
+          if (id === viewing) {
+            next[id] = 0
+            if (count > 0) markChatroomRead(id)
+            continue
+          }
+          next[id] = count
+          if (prev && count > (prev[id] ?? 0)) shouldPlay = true
+        }
+        prevUnreadRef.current = next
+        setUnreadCounts(next)
+        if (shouldPlay) playNotificationSound()
+      } catch (err) {
+        console.error(err)
+      }
+    }
+    poll()
+    const timer = window.setInterval(poll, 4000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [assignmentId, markChatroomRead])
 
   // Refresh chatroom access every 10s, so a tag change made by a leader takes effect without a reload.
   useEffect(() => {
@@ -421,6 +494,9 @@ export default function AssignmentRoomPage() {
     tagByLowerName.has(sub.name?.trim().toLowerCase() || ''),
   )
   const visibleSubmodules = [...generalChatrooms, ...groupChatrooms]
+  const unreadFor = (id) => (id === viewingChatroomId ? 0 : unreadCounts[id] || 0)
+  const totalUnread = visibleSubmodules.reduce((sum, sub) => sum + unreadFor(sub.id), 0)
+  const unreadLabel = (n) => (n > 9 ? '9+' : String(n))
   const isSubmitted =
     requirements.length > 0
       ? requirements.every((r) => r.is_completed)
@@ -632,6 +708,11 @@ export default function AssignmentRoomPage() {
             >
               <span>Chatrooms</span>
               {activeChatroom && <span className="tab-channel-chip">#{activeChatroom.name}</span>}
+              {totalUnread > 0 && (
+                <span className="unread-badge" aria-label={`${totalUnread} unread messages`}>
+                  {unreadLabel(totalUnread)}
+                </span>
+              )}
               <span className={`tab-chevron ${chatMenuOpen ? 'open' : ''}`}>
                 <ChevronDownIcon />
               </span>
@@ -655,6 +736,9 @@ export default function AssignmentRoomPage() {
                           onClick={() => handleSelectChatroom(sub)}
                         >
                           <span className="tab-dropdown-name"># {sub.name}{sub.can_access === false && <span className="tab-dropdown-lock"> 🔒</span>}</span>
+                          {unreadFor(sub.id) > 0 && (
+                            <span className="unread-badge">{unreadLabel(unreadFor(sub.id))}</span>
+                          )}
                         </button>
                       )
                     })}
@@ -687,6 +771,9 @@ export default function AssignmentRoomPage() {
                                 # {sub.name}
                                 {sub.can_access === false && <span className="tab-dropdown-lock"> 🔒</span>}
                               </span>
+                              {unreadFor(sub.id) > 0 && (
+                                <span className="unread-badge">{unreadLabel(unreadFor(sub.id))}</span>
+                              )}
                             </button>
                           )
                         })}

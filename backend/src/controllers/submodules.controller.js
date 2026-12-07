@@ -35,6 +35,7 @@ export async function postMessage(req, res, next) {
   try {
     await service.assertChatroomAccess(req.user, req.params.submoduleId)
     const message = await service.postMessage(req.user, req.params.submoduleId, req.body)
+    service.clearTyping(req.user, req.params.submoduleId)
     res.status(201).json({ message })
   } catch (err) {
     next(err)
@@ -46,6 +47,44 @@ export async function summarize(req, res, next) {
     await service.assertChatroomAccess(req.user, req.params.submoduleId)
     const summary = await service.summarizeChatroom(req.params.submoduleId)
     res.json({ summary })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function unread(req, res, next) {
+  try {
+    await getMembership(req.user, req.params.assignmentId)
+    const counts = await service.getUnreadCounts(req.user, req.params.assignmentId)
+    res.json({ unread: counts })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function markRead(req, res, next) {
+  try {
+    await service.assertChatroomAccess(req.user, req.params.submoduleId)
+    res.json(await service.markChatroomRead(req.user, req.params.submoduleId))
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function typing(req, res, next) {
+  try {
+    await service.assertChatroomAccess(req.user, req.params.submoduleId)
+    res.json({ typing: service.getTypingNames(req.user, req.params.submoduleId) })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function setTyping(req, res, next) {
+  try {
+    await service.assertChatroomAccess(req.user, req.params.submoduleId)
+    service.markTyping(req.user, req.params.submoduleId)
+    res.json({ ok: true })
   } catch (err) {
     next(err)
   }

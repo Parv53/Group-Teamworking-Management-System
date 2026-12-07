@@ -185,3 +185,11 @@ ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS mime_type TEXT;
 ALTER TABLE submission_requirements ADD COLUMN IF NOT EXISTS file_size BIGINT;
 
 -- Member tags + crowns: see database/migrations/001_member_tags.sql
+
+-- Last-read marker per user per chatroom (drives the unread red circle on the Chatrooms tab)
+CREATE TABLE IF NOT EXISTS chatroom_reads (
+  user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  submodule_id UUID REFERENCES submodules(id) ON DELETE CASCADE,
+  last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, submodule_id)
+);

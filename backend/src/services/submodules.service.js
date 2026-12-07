@@ -471,3 +471,166 @@ export async function summarizeChatroom(submoduleId) {
   const aiResult = await generateGeminiSummary({ submodule, messages, fallback })
   return aiResult || fallback
 }
+
+// ---------- Unread tracking (saved per user, per chatroom) ----------
+// A row in chatroom_reads stores when a user last read a chatroom. Unread = messages from other
+// people newer than that moment. The first time a chatroom is seen, "now" is used as the baseline
+// so old history is not reported as unread.
+export async function getUnreadCounts(user, assignmentId) {
+  const subs = await listByAssignment(assignmentId, user)
+  const ids = subs.filter((s) => s.can_access !== false).map((s) => s.id)
+  const unread = {}
+  ids.forEach((id) => {
+    unread[id] = 0
+  })
+  if (ids.length === 0) return unread
+
+  if (!supabase) {
+    const db = readDb()
+    db.chat_reads = db.chat_reads || []
+    const nowIso = new Date().toISOString()
+    let changed = false
+    for (const id of ids) {
+      const row = db.chat_reads.find((r) => r.user_id === user.id && r.submodule_id === id)
+      if (!row) {
+        db.chat_reads.push({ user_id: user.id, submodule_id: id, last_read_at: nowIso })
+        changed = true
+        continue
+      }
+      unread[id] = db.messages.filter(
+        (m) =>
+          m.submodule_id === id &&
+          m.sender_id !== user.id &&
+          new Date(m.created_at) > new Date(row.last_read_at),
+      ).length
+    }
+    if (changed) writeDb(db)
+    return unread
+  }
+
+  try {
+    const { data: reads, error: readsError } = await supabase
+      .from('chatroom_reads')
+      .select('submodule_id, last_read_at')
+      .eq('user_id', user.id)
+      .in('submodule_id', ids)
+    if (readsError) throw readsError
+
+    const lastRead = new Map((reads || []).map((r) => [r.submodule_id, r.last_read_at]))
+    const missing = ids.filter((id) => !lastRead.has(id))
+    if (missing.length > 0) {
+      const nowIso = new Date().toISOString()
+      const { error: seedError } = await supabase
+        .from('chatroom_reads')
+        .upsert(
+          missing.map((id) => ({ user_id: user.id, submodule_id: id, last_read_at: nowIso })),
+          { onConflict: 'user_id,submodule_id', ignoreDuplicates: true },
+        )
+      if (seedError) throw seedError
+    }
+
+    const known = ids.filter((id) => lastRead.has(id))
+    if (known.length > 0) {
+      const earliest = known
+        .map((id) => lastRead.get(id))
+        .sort((a, b) => new Date(a) - new Date(b))[0]
+      const { data: msgs, error: msgError } = await supabase
+        .from('messages')
+        .select('submodule_id, sender_id, created_at')
+        .in('submodule_id', known)
+        .gt('created_at', earliest)
+      if (msgError) throw msgError
+      for (const m of msgs || []) {
+        if (m.sender_id === user.id) continue
+        if (new Date(m.created_at) > new Date(lastRead.get(m.submodule_id))) {
+          unread[m.submodule_id] += 1
+        }
+      }
+    }
+  } catch (err) {
+    // e.g. the chatroom_reads table has not been created yet: never break the chat because of it.
+    console.error('Unread tracking unavailable:', err.message)
+  }
+  return unread
+}
+
+export async function markChatroomRead(user, submoduleId) {
+  if (!supabase) {
+    const db = readDb()
+    db.chat_reads = db.chat_reads || []
+    const times = db.messages.filter((m) => m.submodule_id === submoduleId).map((m) => m.created_at)
+    const latest = times.length ? times.sort().at(-1) : new Date().toISOString()
+    const row = db.chat_reads.find((r) => r.user_id === user.id && r.submodule_id === submoduleId)
+    if (!row) {
+      db.chat_reads.push({ user_id: user.id, submodule_id: submoduleId, last_read_at: latest })
+    } else if (new Date(row.last_read_at) < new Date(latest)) {
+      row.last_read_at = latest
+    }
+    writeDb(db)
+    return { ok: true }
+  }
+
+  try {
+    const { data: latestRows, error: latestError } = await supabase
+      .from('messages')
+      .select('created_at')
+      .eq('submodule_id', submoduleId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+    if (latestError) throw latestError
+    const latest = latestRows?.[0]?.created_at || new Date().toISOString()
+
+    const { data: existing, error: existingError } = await supabase
+      .from('chatroom_reads')
+      .select('last_read_at')
+      .eq('user_id', user.id)
+      .eq('submodule_id', submoduleId)
+      .maybeSingle()
+    if (existingError) throw existingError
+    if (existing && new Date(existing.last_read_at) >= new Date(latest)) return { ok: true }
+
+    const { error } = await supabase
+      .from('chatroom_reads')
+      .upsert(
+        { user_id: user.id, submodule_id: submoduleId, last_read_at: latest },
+        { onConflict: 'user_id,submodule_id' },
+      )
+    if (error) throw error
+  } catch (err) {
+    console.error('Could not save read state:', err.message)
+  }
+  return { ok: true }
+}
+
+// ---------- "Typing..." indicator (short-lived, kept in memory) ----------
+const TYPING_TTL_MS = 4500
+const typingByChatroom = new Map() // submoduleId -> Map(userId -> { name, at })
+
+function displayName(user) {
+  return user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student'
+}
+
+export function markTyping(user, submoduleId) {
+  if (!typingByChatroom.has(submoduleId)) typingByChatroom.set(submoduleId, new Map())
+  typingByChatroom.get(submoduleId).set(user.id, { name: displayName(user), at: Date.now() })
+}
+
+export function clearTyping(user, submoduleId) {
+  typingByChatroom.get(submoduleId)?.delete(user.id)
+}
+
+export function getTypingNames(user, submoduleId) {
+  const room = typingByChatroom.get(submoduleId)
+  if (!room) return []
+  const cutoff = Date.now() - TYPING_TTL_MS
+  const names = []
+  for (const [userId, entry] of room) {
+    if (entry.at < cutoff) {
+      room.delete(userId)
+    } else if (userId !== user.id) {
+      names.push(entry.name)
+    }
+  }
+  if (room.size === 0) typingByChatroom.delete(submoduleId)
+  return names
+}
