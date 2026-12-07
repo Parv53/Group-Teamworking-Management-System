@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '@/shared/api.js'
-import { playMentionSound, playNotificationSound } from '@/shared/notifySound.js'
+import { playNotificationSound } from '@/shared/notifySound.js'
 import { useAuth } from '@/shared/AuthContext.jsx'
 import AppShell from '@/shared/AppShell.jsx'
 import {
@@ -19,7 +19,6 @@ import TaskBoard from '@/features/tasks/TaskBoard.jsx'
 import SubmissionChecklist from '@/features/submissions/SubmissionChecklist.jsx'
 import ChatroomPanel from '@/features/submodules/ChatroomPanel.jsx'
 import GroupMembersPanel from '@/features/assignments/GroupMembersPanel.jsx'
-import { getTodayLocalISO } from '@/shared/dateUtils.js'
 
 function getCountdownInfo(dueDate, isSubmitted, now) {
   if (!dueDate) {
@@ -95,6 +94,7 @@ export default function AssignmentRoomPage() {
   const { profile } = useAuth()
 
   const [assignment, setAssignment] = useState(null)
+  const [subjects, setSubjects] = useState([])
   const [submodules, setSubmodules] = useState([])
   const [tasks, setTasks] = useState([])
   const [requirements, setRequirements] = useState([])
@@ -125,9 +125,8 @@ export default function AssignmentRoomPage() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [editTitle, setEditTitle] = useState('')
   const [editDueDate, setEditDueDate] = useState('')
-  const [editError, setEditError] = useState('')
+  const [editSubjectId, setEditSubjectId] = useState('')
   const [savingEdit, setSavingEdit] = useState(false)
-  const todayStr = getTodayLocalISO()
 
   // Delete assignment confirmation modal
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
@@ -143,12 +142,10 @@ export default function AssignmentRoomPage() {
   // ---------- Unread messages (red circle + sound) ----------
   // Unread state is saved on the server, so it survives refreshes and works across devices.
   const [unreadCounts, setUnreadCounts] = useState({})
-  const [mentionCounts, setMentionCounts] = useState({})
   const [pageVisible, setPageVisible] = useState(() => !document.hidden)
   const viewingChatroomId = activeTab === 'chatrooms' && pageVisible ? activeChatroomId : null
   const viewingChatroomRef = useRef(null)
   const prevUnreadRef = useRef(null)
-  const prevMentionsRef = useRef(null)
 
   useEffect(() => {
     viewingChatroomRef.current = viewingChatroomId
@@ -168,19 +165,16 @@ export default function AssignmentRoomPage() {
     }
   }, [])
 
-  // Looking at a chatroom marks it (and its mentions) as read.
+  // Looking at a chatroom marks it as read.
   useEffect(() => {
     if (!viewingChatroomId) return
     setUnreadCounts((prev) =>
       prev[viewingChatroomId] ? { ...prev, [viewingChatroomId]: 0 } : prev,
     )
-    setMentionCounts((prev) =>
-      prev[viewingChatroomId] ? { ...prev, [viewingChatroomId]: 0 } : prev,
-    )
     markChatroomRead(viewingChatroomId)
   }, [viewingChatroomId, markChatroomRead])
 
-  // Poll unread counts & mentions; play special mention sound for @mentions, or regular chime otherwise.
+  // Poll unread counts; chime when a chatroom you are NOT viewing receives new messages.
   useEffect(() => {
     if (!assignmentId) return undefined
     let cancelled = false
@@ -188,40 +182,23 @@ export default function AssignmentRoomPage() {
       try {
         const res = await api(`/submodules/assignment/${assignmentId}/unread`)
         if (cancelled) return
-        const rawUnread = res.unread || {}
-        const rawMentions = res.mentions || {}
+        const raw = res.unread || {}
         const viewing = viewingChatroomRef.current
-        const prevUnread = prevUnreadRef.current
-        const prevMentions = prevMentionsRef.current
-        const nextUnread = {}
-        const nextMentions = {}
-        let shouldPlayRegular = false
-        let shouldPlayMention = false
-
-        for (const [id, count] of Object.entries(rawUnread)) {
-          const mentionCount = rawMentions[id] || 0
+        const prev = prevUnreadRef.current
+        const next = {}
+        let shouldPlay = false
+        for (const [id, count] of Object.entries(raw)) {
           if (id === viewing) {
-            nextUnread[id] = 0
-            nextMentions[id] = 0
+            next[id] = 0
             if (count > 0) markChatroomRead(id)
             continue
           }
-          nextUnread[id] = count
-          nextMentions[id] = mentionCount
-          if (prevMentions && mentionCount > (prevMentions[id] ?? 0)) {
-            shouldPlayMention = true
-          } else if (prevUnread && count > (prevUnread[id] ?? 0)) {
-            shouldPlayRegular = true
-          }
+          next[id] = count
+          if (prev && count > (prev[id] ?? 0)) shouldPlay = true
         }
-
-        prevUnreadRef.current = nextUnread
-        prevMentionsRef.current = nextMentions
-        setUnreadCounts(nextUnread)
-        setMentionCounts(nextMentions)
-
-        if (shouldPlayMention) playMentionSound()
-        else if (shouldPlayRegular) playNotificationSound()
+        prevUnreadRef.current = next
+        setUnreadCounts(next)
+        if (shouldPlay) playNotificationSound()
       } catch (err) {
         console.error(err)
       }
@@ -261,6 +238,7 @@ export default function AssignmentRoomPage() {
       api(`/submodules/assignment/${assignmentId}`),
       api(`/tasks/assignment/${assignmentId}`),
       api(`/submissions/assignment/${assignmentId}`),
+      api('/assignments/subjects').catch(() => ({ subjects: [] })),
       api(`/assignments/${assignmentId}/tags`).catch(() => ({ tags: [] })),
     ])
       .then(([asgRes, subRes, taskRes, reqRes, subjRes, tagRes]) => {
@@ -351,7 +329,7 @@ export default function AssignmentRoomPage() {
     if (!assignment) return
     setEditTitle(assignment.title || '')
     setEditDueDate(assignment.due_date || '')
-    setEditError('')
+    setEditSubjectId(assignment.subject_id || subjects[0]?.id || '')
     setManageMenuOpen(false)
     setIsEditModalOpen(true)
   }
@@ -359,11 +337,6 @@ export default function AssignmentRoomPage() {
   const handleEditSubmit = async (e) => {
     e.preventDefault()
     if (!editTitle.trim() || savingEdit) return
-    if (editDueDate && editDueDate < todayStr && editDueDate !== (assignment.due_date || '')) {
-      setEditError('Due date cannot be in the past.')
-      return
-    }
-    setEditError('')
     setSavingEdit(true)
     try {
       const { assignment: updated } = await api(`/assignments/${assignmentId}`, {
@@ -371,12 +344,13 @@ export default function AssignmentRoomPage() {
         body: {
           title: editTitle.trim(),
           due_date: editDueDate || null,
+          subject_id: editSubjectId || assignment.subject_id,
         },
       })
       setAssignment(updated)
       setIsEditModalOpen(false)
     } catch (err) {
-      setEditError(err.message || 'Could not update team room details.')
+      console.error(err)
     } finally {
       setSavingEdit(false)
     }
@@ -438,12 +412,10 @@ export default function AssignmentRoomPage() {
     setLeaving(true)
     setLeaveError('')
     try {
-      const res = await api(`/assignments/${assignmentId}/leave`, { method: 'POST' })
-      const targetSubjectId = res?.subject_id || assignment?.subject_id
-      navigate(targetSubjectId ? `/assignments?subjectId=${targetSubjectId}` : '/assignments', {
-        replace: true,
-      })
+      await api(`/assignments/${assignmentId}/leave`, { method: 'POST' })
+      navigate('/assignments', { replace: true })
     } catch (err) {
+      // e.g. "give admin privileges to someone else first" - shown inside the popup
       setLeaveError(err.message || 'Could not leave this team room.')
     } finally {
       setLeaving(false)
@@ -523,30 +495,8 @@ export default function AssignmentRoomPage() {
   )
   const visibleSubmodules = [...generalChatrooms, ...groupChatrooms]
   const unreadFor = (id) => (id === viewingChatroomId ? 0 : unreadCounts[id] || 0)
-  const mentionsFor = (id) => (id === viewingChatroomId ? 0 : mentionCounts[id] || 0)
   const totalUnread = visibleSubmodules.reduce((sum, sub) => sum + unreadFor(sub.id), 0)
-  const totalMentions = visibleSubmodules.reduce((sum, sub) => sum + mentionsFor(sub.id), 0)
   const unreadLabel = (n) => (n > 9 ? '9+' : String(n))
-
-  const myMember = members.find(
-    (m) =>
-      (profile?.id && m.user_id === profile.id) ||
-      (profile?.email && m.email?.toLowerCase() === profile.email.toLowerCase()),
-  )
-  const otherJoinedMembers = members.filter(
-    (m) => m.id !== myMember?.id && Boolean(m.user_id),
-  )
-  const otherJoinedAdmins = otherJoinedMembers.filter((m) => m.role === 'Leader')
-  const willDeleteRoomOnLeave = isAdmin && otherJoinedMembers.length === 0
-  const nextAutoAdmin =
-    isAdmin && otherJoinedAdmins.length === 0 && otherJoinedMembers.length > 0
-      ? [...otherJoinedMembers].sort((a, b) => {
-        const ta = a.joined_at ? new Date(a.joined_at).getTime() : Number.MAX_SAFE_INTEGER
-        const tb = b.joined_at ? new Date(b.joined_at).getTime() : Number.MAX_SAFE_INTEGER
-        if (ta !== tb) return ta - tb
-        return String(a.id).localeCompare(String(b.id))
-      })[0]
-      : null
   const isSubmitted =
     requirements.length > 0
       ? requirements.every((r) => r.is_completed)
@@ -616,54 +566,54 @@ export default function AssignmentRoomPage() {
               <span className={`status ${statusClass}`}>{statusLabel}</span>
 
               {isAdmin && (
-                <div className="manage-menu-wrap" ref={manageMenuRef}>
-                  <button
-                    type="button"
-                    className="secondary-button manage-button"
-                    aria-expanded={manageMenuOpen}
-                    aria-haspopup="menu"
-                    onClick={() => setManageMenuOpen((prev) => !prev)}
-                  >
-                    <span className="meta-icon">
-                      <SlidersIcon />
-                    </span>
-                    <span>Manage</span>
-                    <span className={`tab-chevron ${manageMenuOpen ? 'open' : ''}`}>
-                      <ChevronDownIcon />
-                    </span>
-                  </button>
+              <div className="manage-menu-wrap" ref={manageMenuRef}>
+                <button
+                  type="button"
+                  className="secondary-button manage-button"
+                  aria-expanded={manageMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setManageMenuOpen((prev) => !prev)}
+                >
+                  <span className="meta-icon">
+                    <SlidersIcon />
+                  </span>
+                  <span>Manage</span>
+                  <span className={`tab-chevron ${manageMenuOpen ? 'open' : ''}`}>
+                    <ChevronDownIcon />
+                  </span>
+                </button>
 
-                  {manageMenuOpen && (
-                    <div className="manage-dropdown-menu" role="menu" aria-label="Manage team room">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="manage-dropdown-item"
-                        onClick={openEditModal}
-                      >
-                        <span className="meta-icon">
-                          <EditIcon />
-                        </span>
-                        <span>Edit Team Room Details</span>
-                      </button>
-                      <div className="tab-dropdown-divider" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="manage-dropdown-item danger"
-                        onClick={() => {
-                          setManageMenuOpen(false)
-                          setIsDeleteModalOpen(true)
-                        }}
-                      >
-                        <span className="meta-icon">
-                          <TrashIcon />
-                        </span>
-                        <span>Delete Team Room</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                {manageMenuOpen && (
+                  <div className="manage-dropdown-menu" role="menu" aria-label="Manage team room">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="manage-dropdown-item"
+                      onClick={openEditModal}
+                    >
+                      <span className="meta-icon">
+                        <EditIcon />
+                      </span>
+                      <span>Edit Team Room Details</span>
+                    </button>
+                    <div className="tab-dropdown-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="manage-dropdown-item danger"
+                      onClick={() => {
+                        setManageMenuOpen(false)
+                        setIsDeleteModalOpen(true)
+                      }}
+                    >
+                      <span className="meta-icon">
+                        <TrashIcon />
+                      </span>
+                      <span>Delete Team Room</span>
+                    </button>
+                  </div>
+                )}
+              </div>
               )}
 
               <button type="button" className="secondary-button" onClick={() => setIsLeaveOpen(true)}>
@@ -759,15 +709,8 @@ export default function AssignmentRoomPage() {
               <span>Chatrooms</span>
               {activeChatroom && <span className="tab-channel-chip">#{activeChatroom.name}</span>}
               {totalUnread > 0 && (
-                <span
-                  className={`unread-badge ${totalMentions > 0 ? 'mention' : ''}`}
-                  aria-label={
-                    totalMentions > 0
-                      ? 'Unread mentions'
-                      : `${totalUnread} unread messages`
-                  }
-                >
-                  {totalMentions > 0 ? '@' : unreadLabel(totalUnread)}
+                <span className="unread-badge" aria-label={`${totalUnread} unread messages`}>
+                  {unreadLabel(totalUnread)}
                 </span>
               )}
               <span className={`tab-chevron ${chatMenuOpen ? 'open' : ''}`}>
@@ -794,9 +737,7 @@ export default function AssignmentRoomPage() {
                         >
                           <span className="tab-dropdown-name"># {sub.name}{sub.can_access === false && <span className="tab-dropdown-lock"> 🔒</span>}</span>
                           {unreadFor(sub.id) > 0 && (
-                            <span className={`unread-badge ${mentionsFor(sub.id) > 0 ? 'mention' : ''}`}>
-                              {mentionsFor(sub.id) > 0 ? '@' : unreadLabel(unreadFor(sub.id))}
-                            </span>
+                            <span className="unread-badge">{unreadLabel(unreadFor(sub.id))}</span>
                           )}
                         </button>
                       )
@@ -831,9 +772,7 @@ export default function AssignmentRoomPage() {
                                 {sub.can_access === false && <span className="tab-dropdown-lock"> 🔒</span>}
                               </span>
                               {unreadFor(sub.id) > 0 && (
-                                <span className={`unread-badge ${mentionsFor(sub.id) > 0 ? 'mention' : ''}`}>
-                                  {mentionsFor(sub.id) > 0 ? '@' : unreadLabel(unreadFor(sub.id))}
-                                </span>
+                                <span className="unread-badge">{unreadLabel(unreadFor(sub.id))}</span>
                               )}
                             </button>
                           )
@@ -989,7 +928,19 @@ export default function AssignmentRoomPage() {
               <EditIcon />
             </span>
             <h2>Edit team room details</h2>
-            <p>Update the title or due date for this team room.</p>
+            <p>Update the folder, title, or due date for this team room.</p>
+            {subjects.length > 0 && (
+              <label>
+                Folder
+                <select value={editSubjectId} onChange={(e) => setEditSubjectId(e.target.value)}>
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               Team room title
               <input
@@ -1004,19 +955,10 @@ export default function AssignmentRoomPage() {
               Due date <span>(optional)</span>
               <input
                 type="date"
-                min={todayStr}
                 value={editDueDate}
-                onChange={(e) => {
-                  setEditDueDate(e.target.value)
-                  setEditError('')
-                }}
+                onChange={(e) => setEditDueDate(e.target.value)}
               />
             </label>
-            {editError && (
-              <div className="error-banner" style={{ marginTop: 10, marginBottom: 0 }}>
-                {editError}
-              </div>
-            )}
             <div className="modal-actions">
               <button
                 type="button"
@@ -1032,40 +974,19 @@ export default function AssignmentRoomPage() {
           </form>
         </div>
       )}
+
       {isLeaveOpen && (
-        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal()}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="leave-assignment-title"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
+        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-assignment-title" onMouseDown={(e) => e.stopPropagation()}>
             <span className="modal-icon">
-              {willDeleteRoomOnLeave ? <TrashIcon /> : <CloseIcon />}
+              <CloseIcon />
             </span>
-            <h2 id="leave-assignment-title">
-              {leaveError
-                ? "You can't leave yet"
-                : willDeleteRoomOnLeave
-                  ? 'Leave and delete team room?'
-                  : 'Leave this team room?'}
-            </h2>
+            <h2 id="leave-assignment-title">{leaveError ? "You can't leave yet" : 'Leave this team room?'}</h2>
             {leaveError ? (
               <p>{leaveError}</p>
-            ) : willDeleteRoomOnLeave ? (
-              <p>
-                You are the only active member in <strong>{assignment.title}</strong>. If you
-                leave, this team room and all its chatrooms, tasks, and files will be permanently
-                deleted.
-              </p>
             ) : (
               <p>
-                You will be removed from <strong>{assignment.title}</strong>.
-                {nextAutoAdmin
-                  ? ` Since you are the sole admin, ${nextAutoAdmin.name} will automatically become the new admin.`
-                  : ''}{' '}
-                Tasks assigned to you will become Unassigned until they are reassigned.
+                You will be removed from <strong>{assignment.title}</strong>. Tasks assigned to you will become Unassigned until they are reassigned.
               </p>
             )}
             <div className="modal-actions">
@@ -1074,13 +995,7 @@ export default function AssignmentRoomPage() {
               </button>
               {!leaveError && (
                 <button type="button" className="danger-button" disabled={leaving} onClick={handleLeaveAssignment}>
-                  {leaving
-                    ? willDeleteRoomOnLeave
-                      ? 'Deleting...'
-                      : 'Leaving...'
-                    : willDeleteRoomOnLeave
-                      ? 'Leave & Delete Room'
-                      : 'Leave team room'}
+                  {leaving ? 'Leaving...' : 'Leave team room'}
                 </button>
               )}
             </div>

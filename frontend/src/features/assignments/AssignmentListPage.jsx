@@ -317,26 +317,17 @@ export default function AssignmentListPage() {
       )}
 
       {isLeaveOpen && (
-        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal()}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="leave-subject-title"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
+        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-subject-title" onMouseDown={(e) => e.stopPropagation()}>
             <span className="modal-icon">
               <CloseIcon />
             </span>
-            <h2 id="leave-subject-title">Leave {selectedSubject?.name}?</h2>
+            <h2 id="leave-subject-title">{leaveError ? "You can't leave yet" : 'Delete this folder?'}</h2>
             {leaveError ? (
               <p>{leaveError}</p>
             ) : (
               <p>
-                You will leave every team room in <strong>{selectedSubject?.name}</strong> and the
-                folder will be removed from your list. Rooms where you are the only active member
-                will be deleted, and rooms with other members will pass admin privileges to the
-                oldest-joined member.
+                You will be removed from every team room in <strong>{selectedSubject?.name}</strong> and the folder will disappear from your list. Tasks assigned to you will become Unassigned until they are reassigned.
               </p>
             )}
             <div className="modal-actions">
@@ -345,7 +336,7 @@ export default function AssignmentListPage() {
               </button>
               {!leaveError && (
                 <button type="button" className="danger-button" disabled={leaving} onClick={leaveSubject}>
-                  {leaving ? 'Leaving...' : 'Leave Folder'}
+                  {leaving ? 'Deleting...' : 'Delete Folder'}
                 </button>
               )}
             </div>

@@ -55,8 +55,8 @@ export async function summarize(req, res, next) {
 export async function unread(req, res, next) {
   try {
     await getMembership(req.user, req.params.assignmentId)
-    const { counts, mentions } = await service.getUnreadCounts(req.user, req.params.assignmentId)
-    res.json({ unread: counts, mentions })
+    const counts = await service.getUnreadCounts(req.user, req.params.assignmentId)
+    res.json({ unread: counts })
   } catch (err) {
     next(err)
   }
