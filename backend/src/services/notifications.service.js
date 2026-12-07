@@ -395,3 +395,15 @@ export async function deleteRead(userId) {
   if (error) throw error
   return { ok: true }
 }
+
+export async function notifyPromotedToAdmin({ assignment, newAdminUserId, leaverName }) {
+  if (!newAdminUserId || !assignment?.id) return []
+  return createNotifications([
+    {
+      user_id: newAdminUserId,
+      title: 'You are now room admin',
+      message: `${leaverName || 'The previous admin'} left ${assignment.title}, so you have been assigned admin privileges.`,
+      link: `/assignments/${assignment.id}?tab=members`,
+    },
+  ])
+}

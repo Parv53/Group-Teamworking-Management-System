@@ -1,50 +1,67 @@
-// Short two-tone "ding" played for new messages, generated in the browser (no audio file needed).
-// Browsers only allow sound after the user has interacted with the page once; until then the
-// sound is skipped silently.
-let audioCtx = null
+let sharedCtx = null
 
-function getContext() {
-  if (!audioCtx) {
-    const Ctx = window.AudioContext || window.webkitAudioContext
-    if (!Ctx) return null
-    audioCtx = new Ctx()
-  }
-  return audioCtx
+function getAudioContext() {
+  if (typeof window === 'undefined') return null
+  const AudioCtx = window.AudioContext || window.webkitAudioContext
+  if (!AudioCtx) return null
+  if (!sharedCtx) sharedCtx = new AudioCtx()
+  if (sharedCtx.state === 'suspended') sharedCtx.resume().catch(() => { })
+  return sharedCtx
 }
 
-// Unlock audio on the first click / key press.
-if (typeof window !== 'undefined') {
-  const unlock = () => {
-    const ctx = getContext()
-    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {})
-    window.removeEventListener('pointerdown', unlock)
-    window.removeEventListener('keydown', unlock)
-  }
-  window.addEventListener('pointerdown', unlock)
-  window.addEventListener('keydown', unlock)
-}
-
+// Original soft two-note chime for regular unread messages
 export function playNotificationSound() {
   try {
-    const ctx = getContext()
-    if (!ctx || ctx.state !== 'running') return
-    const start = ctx.currentTime
-    ;[
-      { freq: 880, at: 0 },
-      { freq: 1318.5, at: 0.12 },
-    ].forEach(({ freq, at }) => {
+    const ctx = getAudioContext()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const notes = [587.33, 880] // D5 -> A5
+
+    notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
       osc.type = 'sine'
-      osc.frequency.value = freq
-      gain.gain.setValueAtTime(0.0001, start + at)
-      gain.gain.exponentialRampToValueAtTime(0.18, start + at + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + at + 0.28)
-      osc.connect(gain).connect(ctx.destination)
-      osc.start(start + at)
-      osc.stop(start + at + 0.3)
+      osc.frequency.setValueAtTime(freq, now + idx * 0.09)
+
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.09)
+      gain.gain.exponentialRampToValueAtTime(0.11, now + idx * 0.09 + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.09 + 0.24)
+
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(now + idx * 0.09)
+      osc.stop(now + idx * 0.09 + 0.26)
     })
   } catch {
-    // Sound is a nicety; never break the page because of it.
+    // Ignore audio errors if browser autoplay policy blocks sound before interaction
+  }
+}
+
+// Special bright triple-chime arpeggio when the user is @mentioned
+export function playMentionSound() {
+  try {
+    const ctx = getAudioContext()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const notes = [659.25, 830.61, 1174.66] // E5 -> G#5 -> D6
+
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'triangle'
+      const start = now + idx * 0.075
+      osc.frequency.setValueAtTime(freq, start)
+
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.015)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3)
+
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(start)
+      osc.stop(start + 0.32)
+    })
+  } catch {
+    // Ignore audio errors if browser autoplay policy blocks sound before interaction
   }
 }

@@ -476,17 +476,50 @@ export async function summarizeChatroom(submoduleId) {
 // A row in chatroom_reads stores when a user last read a chatroom. Unread = messages from other
 // people newer than that moment. The first time a chatroom is seen, "now" is used as the baseline
 // so old history is not reported as unread.
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function messageMentionsUser(content, targetNames) {
+  const text = String(content || '').trim()
+  if (!text || /^\[sticker:/i.test(text)) return false
+
+  const names = [...new Set([...targetNames, 'everyone', 'all'].filter(Boolean))]
+    .map((n) => n.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+
+  return names.some((name) => {
+    const re = new RegExp(`(^|[\\s([{"'])@${escapeRegExp(name)}(?=$|[\\s.,!?;:)\\]}"'])`, 'i')
+    return re.test(text)
+  })
+}
+
 export async function getUnreadCounts(user, assignmentId) {
   const subs = await listByAssignment(assignmentId, user)
   const ids = subs.filter((s) => s.can_access !== false).map((s) => s.id)
-  const unread = {}
+  const counts = {}
+  const mentions = {}
   ids.forEach((id) => {
-    unread[id] = 0
+    counts[id] = 0
+    mentions[id] = 0
   })
-  if (ids.length === 0) return unread
+  if (ids.length === 0) return { counts, mentions }
+
+  const myNames = [
+    user.user_metadata?.full_name,
+    user.email?.split('@')[0],
+  ].filter(Boolean)
 
   if (!supabase) {
     const db = readDb()
+    const me = db.members.find(
+      (m) =>
+        m.assignment_id === assignmentId &&
+        (m.user_id === user.id || (user.email && m.email?.toLowerCase() === user.email.toLowerCase())),
+    )
+    if (me?.name) myNames.push(me.name)
+
     db.chat_reads = db.chat_reads || []
     const nowIso = new Date().toISOString()
     let changed = false
@@ -497,24 +530,41 @@ export async function getUnreadCounts(user, assignmentId) {
         changed = true
         continue
       }
-      unread[id] = db.messages.filter(
+      const unreadMsgs = db.messages.filter(
         (m) =>
           m.submodule_id === id &&
           m.sender_id !== user.id &&
           new Date(m.created_at) > new Date(row.last_read_at),
-      ).length
+      )
+      counts[id] = unreadMsgs.length
+      mentions[id] = unreadMsgs.filter((m) => messageMentionsUser(m.content, myNames)).length
     }
     if (changed) writeDb(db)
-    return unread
+    return { counts, mentions }
   }
 
   try {
-    const { data: reads, error: readsError } = await supabase
-      .from('chatroom_reads')
-      .select('submodule_id, last_read_at')
-      .eq('user_id', user.id)
-      .in('submodule_id', ids)
+    const [{ data: memberRows }, { data: profileRow }, { data: reads, error: readsError }] =
+      await Promise.all([
+        supabase
+          .from('members')
+          .select('name, user_id, email')
+          .eq('assignment_id', assignmentId),
+        supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle(),
+        supabase
+          .from('chatroom_reads')
+          .select('submodule_id, last_read_at')
+          .eq('user_id', user.id)
+          .in('submodule_id', ids),
+      ])
     if (readsError) throw readsError
+
+    const email = String(user.email || '').trim().toLowerCase()
+    const me = (memberRows || []).find(
+      (m) => m.user_id === user.id || (email && m.email?.toLowerCase() === email),
+    )
+    if (me?.name) myNames.push(me.name)
+    if (profileRow?.full_name) myNames.push(profileRow.full_name)
 
     const lastRead = new Map((reads || []).map((r) => [r.submodule_id, r.last_read_at]))
     const missing = ids.filter((id) => !lastRead.has(id))
@@ -536,22 +586,24 @@ export async function getUnreadCounts(user, assignmentId) {
         .sort((a, b) => new Date(a) - new Date(b))[0]
       const { data: msgs, error: msgError } = await supabase
         .from('messages')
-        .select('submodule_id, sender_id, created_at')
+        .select('submodule_id, sender_id, content, created_at')
         .in('submodule_id', known)
         .gt('created_at', earliest)
       if (msgError) throw msgError
       for (const m of msgs || []) {
         if (m.sender_id === user.id) continue
         if (new Date(m.created_at) > new Date(lastRead.get(m.submodule_id))) {
-          unread[m.submodule_id] += 1
+          counts[m.submodule_id] += 1
+          if (messageMentionsUser(m.content, myNames)) {
+            mentions[m.submodule_id] += 1
+          }
         }
       }
     }
   } catch (err) {
-    // e.g. the chatroom_reads table has not been created yet: never break the chat because of it.
     console.error('Unread tracking unavailable:', err.message)
   }
-  return unread
+  return { counts, mentions }
 }
 
 export async function markChatroomRead(user, submoduleId) {
