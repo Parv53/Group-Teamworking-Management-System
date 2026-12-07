@@ -170,14 +170,19 @@ export default function ChatroomPanel({
   }, [members, profile])
 
   const mentionRegex = useMemo(() => {
-    const names = [...new Set((members || []).map((m) => m.name?.trim()).filter(Boolean))]
-    if (names.length === 0) return null
+    const names = [
+      ...new Set([
+        ...(members || []).map((m) => m.name?.trim()).filter(Boolean),
+        'everyone',
+        'all',
+      ]),
+    ]
     names.sort((a, b) => b.length - a.length)
     const escaped = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     return new RegExp(`@(${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'giu')
   }, [members])
 
-  // Turns "@Name" into highlighted mention chips inside a message.
+  // Turns "@Name", "@everyone", and "@all" into highlighted mention chips inside a message.
   const renderMessageText = (text) => {
     const content = String(text || '')
     if (!mentionRegex || !content.includes('@')) return content
@@ -186,8 +191,12 @@ export default function ChatroomPanel({
     for (const match of content.matchAll(mentionRegex)) {
       if (match.index > last) parts.push(content.slice(last, match.index))
       const name = match[1]
-      const color = colorFor(name)
-      const isMe = myNames.has(name.trim().toLowerCase())
+      const lower = name.trim().toLowerCase()
+      const isBroadcast = lower === 'everyone' || lower === 'all'
+      const color = isBroadcast
+        ? { fg: '#0f766e', bg: '#f0fdfa', border: '#99f6e4' }
+        : colorFor(name)
+      const isMe = isBroadcast || myNames.has(lower)
       parts.push(
         <span
           key={`m-${match.index}`}
@@ -416,6 +425,9 @@ export default function ChatroomPanel({
       const bs = b.name.toLowerCase().startsWith(q) ? 0 : 1
       return as - bs || a.name.localeCompare(b.name)
     })
+    if (!q || 'everyone'.includes(q)) {
+      list.unshift({ id: '__everyone__', name: 'everyone', initials: '@' })
+    }
     return list.slice(0, 6)
   }, [mention, chatroomMembers])
 
@@ -436,7 +448,7 @@ export default function ChatroomPanel({
     const now = Date.now()
     if (now - lastTypingSentRef.current < 2500) return
     lastTypingSentRef.current = now
-    api(`/submodules/${chatroomId}/typing`, { method: 'POST' }).catch(() => {})
+    api(`/submodules/${chatroomId}/typing`, { method: 'POST' }).catch(() => { })
   }
 
   const handleDraftChange = (e) => {
@@ -883,9 +895,9 @@ export default function ChatroomPanel({
                             isMine
                               ? undefined
                               : {
-                                  background: senderColor.bg,
-                                  borderLeft: `3px solid ${senderColor.fg}`,
-                                }
+                                background: senderColor.bg,
+                                borderLeft: `3px solid ${senderColor.fg}`,
+                              }
                           }
                         >
                           {renderMessageText(msg.content)}
@@ -915,7 +927,10 @@ export default function ChatroomPanel({
         {mentionCandidates.length > 0 && (
           <div className="chat-mention-popover" role="listbox" aria-label="Mention a member">
             {mentionCandidates.map((m, i) => {
-              const color = colorFor(m.user_id, m.id, m.name)
+              const isBroadcast = m.id === '__everyone__'
+              const color = isBroadcast
+                ? { fg: '#0f766e', bg: '#f0fdfa', border: '#99f6e4' }
+                : colorFor(m.user_id, m.id, m.name)
               return (
                 <button
                   key={m.id || m.user_id || m.name}

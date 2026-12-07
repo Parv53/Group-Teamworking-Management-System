@@ -5,6 +5,7 @@ import {
   notifyAssignmentDueSoonIfNeeded,
   notifyLeftAssignment,
   notifyLeftSubject,
+  notifyPromotedToAdmin,
 } from './notifications.service.js'
 
 const COLORS = ['coral', 'blue', 'violet', 'green']
@@ -290,6 +291,10 @@ export async function createAssignment(user, { subject_id, title, description, d
 }
 
 export async function updateAssignment(userOrId, assignmentId, updates) {
+  if (updates.title !== undefined && !String(updates.title || '').trim()) {
+    throw httpError(400, 'Team room title is required')
+  }
+
   if (!supabase) {
     const db = readDb()
     const idx = db.assignments.findIndex((a) => a.id === assignmentId)
@@ -300,13 +305,16 @@ export async function updateAssignment(userOrId, assignmentId, updates) {
     }
     const current = db.assignments[idx]
     const nextStatus = updates.status || current.status
-    const nextDueDate = updates.due_date !== undefined ? updates.due_date : current.due_date
-    const nextSubjectId = updates.subject_id || current.subject_id
+    const nextDueDate = updates.due_date !== undefined ? updates.due_date || null : current.due_date
+    if (nextDueDate && nextDueDate !== current.due_date) {
+      const todayIso = new Date().toISOString().slice(0, 10)
+      if (nextDueDate < todayIso) {
+        throw httpError(400, 'Due date cannot be in the past.')
+      }
+    }
     db.assignments[idx] = {
       ...current,
-      subject_id: nextSubjectId,
-      title: updates.title?.trim() || current.title,
-      description: updates.description !== undefined ? updates.description : current.description,
+      title: updates.title !== undefined ? updates.title.trim() : current.title,
       status: nextStatus,
       due_date: nextDueDate,
       due_label: formatDueLabel(nextDueDate, nextStatus),
@@ -327,12 +335,24 @@ export async function updateAssignment(userOrId, assignmentId, updates) {
     .eq('id', assignmentId)
     .maybeSingle()
 
+  if (updates.due_date !== undefined && updates.due_date) {
+    const todayIso = new Date().toISOString().slice(0, 10)
+    if (updates.due_date < todayIso && updates.due_date !== previous?.due_date) {
+      throw httpError(400, 'Due date cannot be in the past.')
+    }
+  }
+
+  const nextStatus = updates.status !== undefined ? updates.status : previous?.status || 'In progress'
+  const nextDueDate = updates.due_date !== undefined ? updates.due_date || null : previous?.due_date || null
+
   const payload = {}
-  if (updates.subject_id !== undefined) payload.subject_id = updates.subject_id
-  if (updates.title !== undefined) payload.title = updates.title
-  if (updates.description !== undefined) payload.description = updates.description
+  if (updates.title !== undefined) payload.title = updates.title.trim()
   if (updates.status !== undefined) payload.status = updates.status
-  if (updates.due_date !== undefined) payload.due_date = updates.due_date
+  if (updates.due_date !== undefined) payload.due_date = nextDueDate
+  if (updates.status !== undefined || updates.due_date !== undefined) {
+    payload.due_label = formatDueLabel(nextDueDate, nextStatus)
+  }
+
   const { data: updated, error } = await supabase
     .from('assignments')
     .update(payload)
@@ -472,6 +492,10 @@ export async function joinAssignment(user, assignmentId) {
     (m) => m.user_id === user.id || (userEmail && m.email?.toLowerCase() === userEmail),
   )
   if (exists) {
+    if (!exists.user_id) {
+      await supabase.from('members').update({ user_id: user.id }).eq('id', exists.id)
+      return { assignment: await getAssignmentById(user, assignmentId), alreadyMember: true }
+    }
     return { assignment, alreadyMember: true }
   }
 
@@ -489,30 +513,38 @@ export async function joinAssignment(user, assignmentId) {
   return { assignment: await getAssignmentById(user, assignmentId), alreadyMember: false }
 }
 
-
 // ---------------------------------------------------------------------------
 // Leaving an assignment / a subject
 // ---------------------------------------------------------------------------
 
-// A crown holder cannot leave while they are the last crown (or the only member).
-function leaveBlockReason(assignment, members, me) {
-  if (members.length <= 1) {
-    return {
-      code: 'ONLY_MEMBER',
-      message: `You are the only member of "${assignment.title}". Invite and give admin privileges to someone else first, or delete the team room instead.`,
-    }
-  }
-  if (me.role === 'Leader' && members.filter((m) => m.role === 'Leader').length <= 1) {
-    return {
-      code: 'LAST_CROWN',
-      message: `You are the only member with admin privileges in "${assignment.title}". Please give admin privileges to another member in order to leave.`,
-    }
-  }
-  return null
-}
-
 function sameName(a, b) {
   return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+}
+
+function displayNameOf(user, fallback) {
+  return user.user_metadata?.full_name || fallback || user.email?.split('@')[0] || 'A member'
+}
+
+function memberJoinTimestamp(member) {
+  const raw = member?.joined_at || member?.created_at
+  if (!raw) return Number.MAX_SAFE_INTEGER
+  const ts = new Date(raw).getTime()
+  return Number.isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts
+}
+
+// Picks the oldest-joined active member (skipping invited users who have not joined yet).
+function pickOldestJoinedMember(members, excludeMemberId) {
+  const candidates = (members || []).filter(
+    (m) => m.id !== excludeMemberId && Boolean(m.user_id),
+  )
+  if (candidates.length === 0) return null
+
+  return [...candidates].sort((a, b) => {
+    const ta = memberJoinTimestamp(a)
+    const tb = memberJoinTimestamp(b)
+    if (ta !== tb) return ta - tb
+    return String(a.id).localeCompare(String(b.id))
+  })[0]
 }
 
 // Removes the member row and sets their tasks to "Unassigned" until a leader reassigns them.
@@ -527,33 +559,80 @@ async function removeMemberFromAssignment(assignmentId, me) {
   if (taskErr) throw taskErr
   const ids = (tasks || []).filter((t) => sameName(t.assignee_name, me.name)).map((t) => t.id)
   if (ids.length > 0) {
-    const { error: updErr } = await supabase.from('tasks').update({ assignee_name: 'Unassigned' }).in('id', ids)
+    const { error: updErr } = await supabase
+      .from('tasks')
+      .update({ assignee_name: 'Unassigned' })
+      .in('id', ids)
     if (updErr) throw updErr
   }
 }
 
-function displayNameOf(user, fallback) {
-  return user.user_metadata?.full_name || fallback || user.email?.split('@')[0] || 'A member'
+// Executes the leave rules for a single assignment room.
+// Returns { deleted: boolean, remainingJoinedMembers: Array }.
+async function executeLeaveForRoom({ user, assignment, members, me, notifyIndividual = true }) {
+  const leaverName = displayNameOf(user, me.name)
+  const otherJoinedMembers = (members || []).filter(
+    (m) => m.id !== me.id && Boolean(m.user_id),
+  )
+  const otherJoinedAdmins = otherJoinedMembers.filter((m) => m.role === 'Leader')
+
+  // Case 1: Admin with no other joined members -> delete the room.
+  if (me.role === 'Leader' && otherJoinedMembers.length === 0) {
+    await deleteAssignment(user.id, assignment.id)
+    return { deleted: true, remainingJoinedMembers: [] }
+  }
+
+  // Case 2: Sole admin with other joined members -> promote oldest-joined member, notify them, then leave.
+  if (me.role === 'Leader' && otherJoinedAdmins.length === 0) {
+    const nextAdmin = pickOldestJoinedMember(members, me.id)
+    if (nextAdmin) {
+      const { error: promoteErr } = await supabase
+        .from('members')
+        .update({ role: 'Leader' })
+        .eq('id', nextAdmin.id)
+      if (promoteErr) throw promoteErr
+
+      await removeMemberFromAssignment(assignment.id, me)
+
+      await notifyPromotedToAdmin({
+        assignment,
+        newAdminUserId: nextAdmin.user_id,
+        leaverName,
+      }).catch(console.error)
+
+      return {
+        deleted: false,
+        remainingJoinedMembers: otherJoinedMembers.map((m) =>
+          m.id === nextAdmin.id ? { ...m, role: 'Leader' } : m,
+        ),
+      }
+    }
+  }
+
+  // Case 3 & 4: Admin with another admin present, OR regular member -> simply leave.
+  await removeMemberFromAssignment(assignment.id, me)
+
+  if (notifyIndividual) {
+    await notifyLeftAssignment({
+      assignment,
+      leaverId: user.id,
+      leaverName,
+    }).catch(console.error)
+  }
+
+  return { deleted: false, remainingJoinedMembers: otherJoinedMembers }
 }
 
 export async function leaveAssignment(user, assignmentId) {
   const { assignment, members, me } = await getMembership(user, assignmentId)
-
-  const blocked = leaveBlockReason(assignment, members, me)
-  if (blocked) {
-    const err = httpError(400, blocked.message)
-    err.code = blocked.code
-    throw err
-  }
-
-  await removeMemberFromAssignment(assignmentId, me)
-  await notifyLeftAssignment({
+  const { deleted } = await executeLeaveForRoom({
+    user,
     assignment,
-    leaverId: user.id,
-    leaverName: displayNameOf(user, me.name),
-  }).catch(console.error)
-
-  return { ok: true, subject_id: assignment.subject_id }
+    members,
+    me,
+    notifyIndividual: true,
+  })
+  return { ok: true, deleted, subject_id: assignment.subject_id }
 }
 
 export async function leaveSubject(user, subjectId) {
@@ -583,48 +662,37 @@ export async function leaveSubject(user, subjectId) {
   if (memErr) throw memErr
   const membersOf = (assignmentId) => (memberRows || []).filter((m) => m.assignment_id === assignmentId)
 
-  // Block the whole leave if the person is the last crown / only member of any of their rooms.
-  const onlyMemberRooms = []
-  const lastCrownRooms = []
+  const deletedAssignmentIds = new Set()
+  const survivingAssignmentIds = []
+  const allRemainingJoined = []
+  let leaverName = displayNameOf(user)
+
   for (const assignment of mine) {
     const members = membersOf(assignment.id)
     const me = findMyMember(members, user)
-    const blocked = me && leaveBlockReason(assignment, members, me)
-    if (blocked?.code === 'ONLY_MEMBER') onlyMemberRooms.push(assignment.title)
-    else if (blocked?.code === 'LAST_CROWN') lastCrownRooms.push(assignment.title)
-  }
-  if (onlyMemberRooms.length > 0) {
-    const err = httpError(
-      400,
-      `You are the only member of: ${onlyMemberRooms.join(', ')}. Invite and give admin privileges to someone else first, or delete the team room.`,
-    )
-    err.code = 'ONLY_MEMBER'
-    throw err
-  }
-  if (lastCrownRooms.length > 0) {
-    const err = httpError(
-      400,
-      `You are the only member with admin privileges in: ${lastCrownRooms.join(', ')}. Please give admin privileges to another member in each of these team rooms in order to leave this folder.`,
-    )
-    err.code = 'LAST_CROWN'
-    throw err
-  }
-
-  // Leave every room of this subject.
-  const removedMemberIds = new Set()
-  let leaverName = displayNameOf(user)
-  for (const assignment of mine) {
-    const me = findMyMember(membersOf(assignment.id), user)
     if (!me) continue
-    if (leaverName === displayNameOf(user) && !user.user_metadata?.full_name && me.name) leaverName = me.name
-    await removeMemberFromAssignment(assignment.id, me)
-    removedMemberIds.add(me.id)
+    if (!user.user_metadata?.full_name && me.name) leaverName = me.name
+
+    const { deleted, remainingJoinedMembers } = await executeLeaveForRoom({
+      user,
+      assignment,
+      members,
+      me,
+      notifyIndividual: false,
+    })
+
+    if (deleted) {
+      deletedAssignmentIds.add(assignment.id)
+    } else {
+      survivingAssignmentIds.push(assignment.id)
+      allRemainingJoined.push(...remainingJoinedMembers)
+    }
   }
 
-  if (mine.length > 0) {
+  if (survivingAssignmentIds.length > 0) {
     await notifyLeftSubject({
       subject,
-      assignmentIds: mine.map((a) => a.id),
+      assignmentIds: survivingAssignmentIds,
       leaverId: user.id,
       leaverName,
     }).catch(console.error)
@@ -632,12 +700,18 @@ export async function leaveSubject(user, subjectId) {
 
   // The leaver must not keep seeing the subject through ownership.
   if (isOwner) {
-    if (allAssignments.length === 0) {
+    const remainingAssignments = allAssignments.filter((a) => !deletedAssignmentIds.has(a.id))
+    if (remainingAssignments.length === 0) {
       await supabase.from('subjects').delete().eq('id', subjectId)
     } else {
-      const remaining = (memberRows || []).filter((m) => !removedMemberIds.has(m.id) && m.user_id !== user.id)
+      const otherMembersInSubject = (memberRows || []).filter(
+        (m) => !deletedAssignmentIds.has(m.assignment_id) && m.user_id && m.user_id !== user.id,
+      )
+      const pool = allRemainingJoined.length > 0 ? allRemainingJoined : otherMembersInSubject
       const nextOwner =
-        remaining.find((m) => m.role === 'Leader' && m.user_id) || remaining.find((m) => m.user_id) || null
+        pool.find((m) => m.role === 'Leader' && m.user_id) ||
+        pool.find((m) => m.user_id) ||
+        null
       const { error } = await supabase
         .from('subjects')
         .update({ owner_id: nextOwner?.user_id || null })

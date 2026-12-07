@@ -309,6 +309,19 @@ export async function notifyLeftSubject({ subject, assignmentIds, leaverId, leav
   )
 }
 
+// Notification 6: tell the oldest-joined member they were promoted to admin when the sole admin left.
+export async function notifyPromotedToAdmin({ assignment, newAdminUserId, leaverName }) {
+  if (!newAdminUserId || !assignment?.id) return []
+  return createNotifications([
+    {
+      user_id: newAdminUserId,
+      title: 'You are now room admin',
+      message: `${leaverName || 'The previous admin'} left ${assignment.title}, so you have been assigned admin privileges.`,
+      link: `/assignments/${assignment.id}?tab=members`,
+    },
+  ])
+}
+
 export async function listForUser(userId) {
   if (!supabase) {
     const db = readDb()

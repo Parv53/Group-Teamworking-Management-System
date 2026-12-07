@@ -95,7 +95,6 @@ export default function AssignmentListPage() {
       setIsLeaveOpen(false)
       setSearchParams({})
     } catch (err) {
-      // e.g. "give admin privileges to someone else first" - shown inside the popup
       setLeaveError(err.message || 'Could not leave this folder.')
     } finally {
       setLeaving(false)
@@ -317,8 +316,14 @@ export default function AssignmentListPage() {
       )}
 
       {isLeaveOpen && (
-        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal}>
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-subject-title" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal-backdrop" onMouseDown={() => !leaving && closeLeaveModal()}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="leave-subject-title"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
             <span className="modal-icon">
               <CloseIcon />
             </span>
@@ -327,7 +332,7 @@ export default function AssignmentListPage() {
               <p>{leaveError}</p>
             ) : (
               <p>
-                You will be removed from every team room in <strong>{selectedSubject?.name}</strong> and the folder will disappear from your list. Tasks assigned to you will become Unassigned until they are reassigned.
+                You will be removed from every team room in <strong>{selectedSubject?.name}</strong> and the folder will disappear from your list. Rooms where you are the only active member will be deleted, rooms where you are the sole admin with teammates will pass admin privileges to the earliest-joined member, and tasks assigned to you will become Unassigned.
               </p>
             )}
             <div className="modal-actions">
