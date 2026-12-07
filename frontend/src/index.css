@@ -5427,3 +5427,143 @@ h1 {
     box-shadow: -10px 0 28px rgba(15, 23, 42, 0.14);
   }
 }
+/* ---------------- Login hero: rotating glossy word ---------------- */
+.auth-hero h1.has-rotator {
+  max-width: 600px;
+  min-height: 2.1em; /* always reserve two lines so the page does not jump when the word changes */
+}
+
+.rotator {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: baseline;
+  /* clip-path (not overflow) keeps the text baseline aligned with the rest of the sentence */
+  /* generous top/bottom room so tall letters and descenders (g, j, p, y) are never cut off */
+  clip-path: inset(-0.3em -0.3em -0.4em -0.3em);
+}
+
+.rotator-sizer {
+  visibility: hidden;
+}
+
+.rotator-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  height: 0;
+  overflow: hidden;
+}
+
+.rotator-measure > span {
+  display: inline-block;
+}
+
+.rotator-word {
+  position: absolute;
+  /* The gradient colour is only painted inside this box. Extra padding (cancelled out by the negative
+     offsets) makes the box taller than the line, so descenders like the tail of "g" are not cut off. */
+  top: -0.2em;
+  left: -0.1em;
+  padding: 0.2em 0.1em 0.4em;
+  white-space: nowrap;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  /* layer 1: static glass highlight (top half lighter); layer 2: moving colour band with a white shine */
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 48%, rgba(0, 0, 0, 0.14) 100%),
+    linear-gradient(
+      100deg,
+      #4fc9b0 0%,
+      #8fe6d3 18%,
+      #ffffff 30%,
+      #8fe6d3 42%,
+      #4fc9b0 56%,
+      #f2a58f 78%,
+      #4fc9b0 100%
+    );
+  background-size: 100% 100%, 200% 100%;
+  background-repeat: no-repeat, repeat-x;
+  -webkit-background-clip: text;
+  background-clip: text;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.rotator-word.is-enter {
+  /* the new word waits a beat so the old one clears first, then glides in */
+  animation:
+    rotator-in 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both,
+    rotator-shine 3.2s linear infinite;
+}
+
+.rotator-word.is-exit {
+  animation:
+    rotator-out 0.5s cubic-bezier(0.5, 0, 0.75, 0) both,
+    rotator-shine 3.2s linear infinite;
+}
+
+/* Only transform + opacity are animated (no blur), so the browser can run it on the GPU = smooth. */
+@keyframes rotator-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.5em, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rotator-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  65% {
+    opacity: 0;
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -0.5em, 0);
+  }
+}
+
+@keyframes rotator-shine {
+  from {
+    background-position: 0 0, 0% 0;
+  }
+  to {
+    background-position: 0 0, 200% 0;
+  }
+}
+
+@keyframes rotator-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rotator-word.is-enter {
+    animation: rotator-fade 0.3s both;
+  }
+  .rotator-word.is-exit {
+    display: none;
+  }
+}
+
+.ai-summary-source {
+  font-size: 11px;
+  font-weight: 600;
+  color: #788b8f;
+  margin-bottom: 10px;
+}
+
+.ai-summary-source.gemini {
+  color: #1f7f6d;
+}

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/shared/AuthContext.jsx'
 import AuthShell from './AuthShell.jsx'
 import OtpVerificationForm from './OtpVerificationForm.jsx'
+import RotatingWord from './RotatingWord.jsx'
 
 export default function LoginPage() {
   const [email, setEmail] = useState('')
@@ -40,7 +41,13 @@ export default function LoginPage() {
 
   return (
     <AuthShell
-      title="Where every team stays in sync."
+      title={
+        <>
+          Where every <RotatingWord />
+          <br />
+          stays in sync.
+        </>
+      }
       subtitle="Organize your work into folders, collaborate in team rooms, track tasks and submissions, and stay ahead of every deadline."
     >
       {pendingVerifyEmail ? (

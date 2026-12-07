@@ -6,7 +6,7 @@ React (Vite) frontend + Node.js (Express) backend + Supabase (Postgres, Auth, St
 
 ```bash
 npm run install:all
-cp backend/.env.example backend/.env       # fill in Supabase keys
+cp backend/.env.example backend/.env       # fill in Supabase keys (+ GEMINI_API_KEY for AI Summary)
 cp frontend/.env.example frontend/.env     # fill in Supabase keys
 npm run dev
 ```

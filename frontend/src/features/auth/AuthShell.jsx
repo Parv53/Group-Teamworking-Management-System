@@ -14,7 +14,7 @@ export default function AuthShell({ title, subtitle, children }) {
         </div>
 
         <div>
-          <h1>{title}</h1>
+          <h1 className={typeof title === 'string' ? undefined : 'has-rotator'}>{title}</h1>
           <p>{subtitle}</p>
         </div>
 

@@ -432,53 +432,190 @@ function buildLocalChatSummary({ submodule, messages }) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Gemini AI summary
+//  - Needs GEMINI_API_KEY in backend/.env (get one at https://aistudio.google.com/apikey).
+//  - GEMINI_MODEL is optional. If the chosen model is not found, the next one in the list is tried.
+//  - If Gemini is unavailable for any reason, the built-in keyword summary is returned instead,
+//    together with a short `aiNote` so the UI can say why.
+// ---------------------------------------------------------------------------
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
+const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash']
+const GEMINI_TIMEOUT_MS = 25000
+// Temporary Google-side problems: retry the model once, then move on to the next model.
+const GEMINI_BUSY_STATUSES = new Set([429, 500, 502, 503, 504])
+const GEMINI_RETRY_DELAY_MS = 1200
+const GEMINI_MAX_MESSAGES = 100
+const GEMINI_MAX_TRANSCRIPT_CHARS = 14000
+
+const GEMINI_SYSTEM_PROMPT = [
+  'You summarize a university student group-project chatroom for the team.',
+  'Use ONLY what is written in the messages. Never invent people, tasks, dates or decisions.',
+  'Ignore greetings, stickers and small talk unless they matter.',
+  'Write in the same language the members use.',
+  'overview: 2-3 plain sentences on what the chat is about and where things stand.',
+  'highlights: up to 5 key updates or decisions.',
+  'actionItems: up to 5 things someone still needs to do, formatted "Name: task (deadline if mentioned)".',
+  'openQuestions: up to 5 questions that were asked but not clearly answered.',
+  'Use an empty array when a list has nothing to report.',
+].join(' ')
+
+const GEMINI_SUMMARY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    overview: { type: 'STRING' },
+    highlights: { type: 'ARRAY', items: { type: 'STRING' } },
+    actionItems: { type: 'ARRAY', items: { type: 'STRING' } },
+    openQuestions: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['overview', 'highlights', 'actionItems', 'openQuestions'],
+}
+
+function geminiModelCandidates() {
+  const configured = (process.env.GEMINI_MODEL || '').trim()
+  return [...new Set([configured, ...GEMINI_FALLBACK_MODELS].filter(Boolean))]
+}
+
+function buildGeminiTranscript(messages) {
+  const lines = []
+  let total = 0
+  // Walk backwards so the most recent messages are kept when the chat is long.
+  for (const m of messages.slice(-GEMINI_MAX_MESSAGES).reverse()) {
+    const when = new Date(m.created_at)
+    const stamp = Number.isNaN(when.getTime())
+      ? ''
+      : `[${when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${when.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}] `
+    const line = `${stamp}${m.sender_name || 'Member'}: ${formatMessageText(m.content).slice(0, 500)}`
+    if (total + line.length > GEMINI_MAX_TRANSCRIPT_CHARS) break
+    lines.push(line)
+    total += line.length + 1
+  }
+  return lines.reverse().join('\n')
+}
+
+function parseGeminiJson(raw) {
+  const text = String(raw || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim()
+  try {
+    return JSON.parse(text)
+  } catch {
+    const start = text.indexOf('{')
+    const end = text.lastIndexOf('}')
+    if (start === -1 || end <= start) throw new Error('Gemini did not return JSON')
+    return JSON.parse(text.slice(start, end + 1))
+  }
+}
+
+async function callGemini({ model, apiKey, prompt }) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS)
+  try {
+    const res = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      signal: controller.signal,
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: GEMINI_SYSTEM_PROMPT }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_SUMMARY_SCHEMA,
+        },
+      }),
+    })
+
+    if (!res.ok) {
+      const body = await res.text().catch(() => '')
+      const err = new Error(`Gemini ${model} responded ${res.status}: ${body.slice(0, 300)}`)
+      err.status = res.status
+      throw err
+    }
+
+    const json = await res.json()
+    const candidate = json?.candidates?.[0]
+    // Skip "thought" parts that thinking models may return before the answer.
+    const raw = (candidate?.content?.parts || [])
+      .filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('')
+    if (!raw) {
+      throw new Error(
+        `Gemini ${model} returned no text (${candidate?.finishReason || json?.promptFeedback?.blockReason || 'unknown reason'})`,
+      )
+    }
+    return parseGeminiJson(raw)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function cleanList(value) {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 5)
+}
+
+function describeGeminiFailure(err) {
+  if (err?.name === 'AbortError') return 'Gemini took too long to answer.'
+  if (err?.status === 401 || err?.status === 403) return 'Gemini rejected the API key.'
+  if (err?.status === 429) return 'Gemini rate limit reached. Try again in a minute.'
+  if (err?.status === 503) return 'Gemini is busy right now. Please try again in a moment.'
+  return 'Gemini is unavailable right now.'
+}
+
 async function generateGeminiSummary({ submodule, messages, fallback }) {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim()
-  if (!apiKey || messages.length === 0) return null
-
-  const transcript = messages
-    .slice(-80)
-    .map((m) => `${m.sender_name || 'Member'}: ${formatMessageText(m.content)}`)
-    .join('\n')
+  if (!apiKey) {
+    return { summary: null, note: 'Gemini is not set up yet (add GEMINI_API_KEY to backend/.env).' }
+  }
 
   const prompt = [
-    `Summarize the following team chatroom ("#${submodule?.name || 'Chatroom'}") concisely.`,
-    `Return ONLY valid JSON with keys:`,
-    `{ "overview": string, "highlights": string[], "actionItems": string[], "openQuestions": string[] }`,
-    `Keep each item brief and grounded strictly in the messages below:`,
-    transcript,
-  ].join('\n\n')
+    `Chatroom: #${submodule?.name || 'Chatroom'}`,
+    'Messages (oldest first):',
+    buildGeminiTranscript(messages),
+  ].join('\n')
 
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json' },
-        }),
-      },
-    )
-    if (!res.ok) return null
-    const json = await res.json()
-    const raw = json?.candidates?.[0]?.content?.parts?.[0]?.text
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    return {
-      source: 'gemini',
-      overview: parsed.overview || fallback.overview,
-      highlights: Array.isArray(parsed.highlights) ? parsed.highlights.slice(0, 5) : fallback.highlights,
-      actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.slice(0, 5) : fallback.actionItems,
-      openQuestions: Array.isArray(parsed.openQuestions) ? parsed.openQuestions.slice(0, 5) : fallback.openQuestions,
-      topics: fallback.topics,
-      participants: fallback.participants,
-      messageCount: fallback.messageCount,
+  let lastError = null
+  for (const model of geminiModelCandidates()) {
+    // 503 / 5xx = the model is overloaded: wait a moment and retry it once before switching model.
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const parsed = await callGemini({ model, apiKey, prompt })
+        const overview = String(parsed?.overview || '').trim()
+        if (!overview) throw new Error(`Gemini ${model} returned an empty overview`)
+        return {
+          summary: {
+            source: 'gemini',
+            model,
+            overview,
+            highlights: cleanList(parsed.highlights),
+            actionItems: cleanList(parsed.actionItems),
+            openQuestions: cleanList(parsed.openQuestions),
+            topics: fallback.topics,
+            participants: fallback.participants,
+            messageCount: fallback.messageCount,
+          },
+          note: null,
+        }
+      } catch (err) {
+        lastError = err
+        console.warn(`[gemini] ${err.message}`)
+        const retryable = err?.status >= 500 && GEMINI_BUSY_STATUSES.has(err.status)
+        if (retryable && attempt === 1) {
+          await new Promise((resolve) => setTimeout(resolve, GEMINI_RETRY_DELAY_MS))
+          continue
+        }
+        break // go to the next model (or give up below)
+      }
     }
-  } catch {
-    return null
+
+    // Keep trying other models only for "model missing" and "model busy / rate limited".
+    const status = lastError?.status
+    if (status !== 404 && !GEMINI_BUSY_STATUSES.has(status)) break
   }
+  return { summary: null, note: describeGeminiFailure(lastError) }
 }
 
 export async function summarizeChatroom(submoduleId) {
@@ -490,8 +627,10 @@ export async function summarizeChatroom(submoduleId) {
   }
 
   const fallback = buildLocalChatSummary({ submodule, messages })
-  const aiResult = await generateGeminiSummary({ submodule, messages, fallback })
-  return aiResult || fallback
+  if (messages.length === 0) return fallback
+
+  const { summary, note } = await generateGeminiSummary({ submodule, messages, fallback })
+  return summary || { ...fallback, aiNote: note }
 }
 
 // ---------- Unread & @mention tracking (saved per user, per chatroom) ----------
