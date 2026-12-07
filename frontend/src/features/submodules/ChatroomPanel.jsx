@@ -5,11 +5,19 @@ import {
   CheckIcon,
   CloseIcon,
   CopyIcon,
+  DownloadIcon,
   AdminIcon,
+  ExternalLinkIcon,
+  EyeIcon,
+  FileIcon,
+  FolderIcon,
+  LinkIcon,
   MoreVerticalIcon,
   SearchIcon,
   SmileIcon,
   SparklesIcon,
+  TrashIcon,
+  UploadIcon,
   UsersIcon,
   WheelIcon,
 } from '@/shared/Icons.jsx'
@@ -25,6 +33,39 @@ import {
 } from './chatUtils.js'
 import { fetchGiphyGifs, hasGiphyApiKey } from '@/shared/giphy.js'
 import SpinWheelModal from './SpinWheelModal.jsx'
+
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp'])
+const TEXT_EXTS = new Set([
+  '.txt',
+  '.md',
+  '.csv',
+  '.json',
+  '.sql',
+  '.js',
+  '.jsx',
+  '.ts',
+  '.tsx',
+  '.py',
+  '.java',
+  '.c',
+  '.cpp',
+  '.html',
+  '.css',
+  '.xml',
+  '.log',
+])
+
+function getFileExtension(filename) {
+  const idx = String(filename || '').lastIndexOf('.')
+  return idx >= 0 ? filename.slice(idx).toLowerCase() : ''
+}
+
+function formatFileSize(bytes) {
+  if (!bytes || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 function parseGiphyMedia(content) {
   const parsed = parseSticker(content)
@@ -73,7 +114,20 @@ export default function ChatroomPanel({
   const [mention, setMention] = useState(null) // { start, query } | null
   const [mentionIndex, setMentionIndex] = useState(0)
 
-  // Header controls: search, members modal, three-dots menu
+  // Header controls: files/links sidebar, search, members modal, three-dots menu
+  const [resourcesOpen, setResourcesOpen] = useState(false)
+  const [resources, setResources] = useState([])
+  const [resourcesLoading, setResourcesLoading] = useState(false)
+  const [resourceError, setResourceError] = useState('')
+  const [uploadingFile, setUploadingFile] = useState(false)
+  const [linkFormOpen, setLinkFormOpen] = useState(false)
+  const [linkTitle, setLinkTitle] = useState('')
+  const [linkUrl, setLinkUrl] = useState('')
+  const [savingLink, setSavingLink] = useState(false)
+  const [previewResource, setPreviewResource] = useState(null)
+  const [deleteResourceTarget, setDeleteResourceTarget] = useState(null)
+  const [deletingResource, setDeletingResource] = useState(false)
+
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [highlightedMsgId, setHighlightedMsgId] = useState(null)
@@ -99,6 +153,7 @@ export default function ChatroomPanel({
   const bottomRef = useRef(null)
   const inputRef = useRef(null)
   const searchInputRef = useRef(null)
+  const fileUploadInputRef = useRef(null)
   const moreMenuRef = useRef(null)
   const pickerRef = useRef(null)
   const messageRefs = useRef({})
@@ -220,7 +275,6 @@ export default function ChatroomPanel({
       setMessages(data.messages || [])
     } catch (err) {
       if (err.status === 403) {
-        // Tag changed (or no access): leave this chatroom and tell the user.
         setMessages([])
         onAccessDeniedRef.current?.(err.message)
       } else {
@@ -231,20 +285,51 @@ export default function ChatroomPanel({
     }
   }, [chatroomId])
 
+  const loadResources = useCallback(async () => {
+    if (!chatroomId) return
+    try {
+      const data = await api(`/submodules/${chatroomId}/resources`)
+      setResources(data.resources || [])
+    } catch (err) {
+      if (err.status === 403) {
+        setResources([])
+        onAccessDeniedRef.current?.(err.message)
+      } else {
+        console.error(err)
+      }
+    } finally {
+      setResourcesLoading(false)
+    }
+  }, [chatroomId])
+
   useEffect(() => {
     setSearchQuery('')
     setHighlightedMsgId(null)
     setPickerOpen(false)
     setMoreMenuOpen(false)
+    setLinkFormOpen(false)
+    setResourceError('')
+    setPreviewResource(null)
+    setDeleteResourceTarget(null)
     if (!chatroomId) {
       setMessages([])
+      setResources([])
       return undefined
     }
     setLoading(true)
+    setResourcesLoading(true)
     loadMessages()
+    loadResources()
     const timer = window.setInterval(loadMessages, 5000)
     return () => window.clearInterval(timer)
-  }, [chatroomId, loadMessages])
+  }, [chatroomId, loadMessages, loadResources])
+
+  // Refresh shared files & links whenever the sidebar opens
+  useEffect(() => {
+    if (resourcesOpen && chatroomId) {
+      loadResources()
+    }
+  }, [resourcesOpen, chatroomId, loadResources])
 
   // Poll who else is typing in this chatroom.
   useEffect(() => {
@@ -338,6 +423,85 @@ export default function ChatroomPanel({
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current)
     }
   }, [])
+
+  // ---------- Files & Links Sidebar Handlers ----------
+  const handleFileSelected = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !chatroomId || uploadingFile) return
+
+    setResourceError('')
+    setUploadingFile(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      const { resource } = await api(`/submodules/${chatroomId}/resources/file`, {
+        method: 'POST',
+        body: formData,
+      })
+      setResources((prev) => [resource, ...prev])
+    } catch (err) {
+      if (err.status === 403) onAccessDeniedRef.current?.(err.message)
+      else setResourceError(err.message || 'Could not upload file.')
+    } finally {
+      setUploadingFile(false)
+    }
+  }
+
+  const handleCreateLink = async (e) => {
+    e.preventDefault()
+    if (!linkUrl.trim() || !chatroomId || savingLink) return
+
+    setResourceError('')
+    setSavingLink(true)
+    try {
+      const { resource } = await api(`/submodules/${chatroomId}/resources/link`, {
+        method: 'POST',
+        body: {
+          title: linkTitle.trim(),
+          url: linkUrl.trim(),
+        },
+      })
+      setResources((prev) => [resource, ...prev])
+      setLinkTitle('')
+      setLinkUrl('')
+      setLinkFormOpen(false)
+    } catch (err) {
+      if (err.status === 403) onAccessDeniedRef.current?.(err.message)
+      else setResourceError(err.message || 'Could not save link.')
+    } finally {
+      setSavingLink(false)
+    }
+  }
+
+  const handleConfirmDeleteResource = async () => {
+    if (!deleteResourceTarget || !chatroomId || deletingResource) return
+    const targetId = deleteResourceTarget.id
+    setResourceError('')
+    setDeletingResource(true)
+    try {
+      await api(`/submodules/${chatroomId}/resources/${targetId}`, {
+        method: 'DELETE',
+      })
+      if (previewResource?.id === targetId) setPreviewResource(null)
+      setResources((prev) => prev.filter((item) => item.id !== targetId))
+      setDeleteResourceTarget(null)
+    } catch (err) {
+      if (err.status === 403) onAccessDeniedRef.current?.(err.message)
+      else setResourceError(err.message || 'Could not delete item.')
+    } finally {
+      setDeletingResource(false)
+    }
+  }
+
+  const fileResources = useMemo(
+    () => resources.filter((r) => r.type === 'file'),
+    [resources],
+  )
+  const linkResources = useMemo(
+    () => resources.filter((r) => r.type === 'link'),
+    [resources],
+  )
 
   const postChatContent = async (content) => {
     if (!String(content || '').trim() || sending || !chatroomId) return null
@@ -646,6 +810,14 @@ export default function ChatroomPanel({
     )
   }
 
+  const previewExt = previewResource ? getFileExtension(previewResource.file_name || previewResource.title) : ''
+  const isPreviewImage =
+    previewResource && (previewResource.mime_type?.startsWith('image/') || IMAGE_EXTS.has(previewExt))
+  const isPreviewPdf =
+    previewResource && (previewResource.mime_type === 'application/pdf' || previewExt === '.pdf')
+  const isPreviewText =
+    previewResource && (previewResource.mime_type?.startsWith('text/') || TEXT_EXTS.has(previewExt))
+
   let lastDateKey = null
 
   return (
@@ -661,6 +833,17 @@ export default function ChatroomPanel({
         </div>
 
         <div className="chat-header-actions">
+          <button
+            type="button"
+            className={`chat-icon-btn ${resourcesOpen ? 'active' : ''}`}
+            onClick={() => setResourcesOpen((prev) => !prev)}
+            title="Shared files & links"
+            aria-label="Shared files and links"
+            aria-expanded={resourcesOpen}
+          >
+            <FolderIcon />
+          </button>
+
           <button
             type="button"
             className={`chat-icon-btn ${searchOpen ? 'active' : ''}`}
@@ -736,365 +919,762 @@ export default function ChatroomPanel({
         </div>
       </div>
 
-      {searchOpen && (
-        <div className="chat-search-panel">
-          <div className="chat-search-bar">
-            <span className="chat-search-icon">
-              <SearchIcon />
-            </span>
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search"
-              aria-label="Search messages"
-            />
-            {searchQuery && (
-              <span className="chat-search-count">
-                {searchResults.length} {searchResults.length === 1 ? 'match' : 'matches'}
-              </span>
-            )}
-            <button
-              type="button"
-              className="chat-search-close"
-              onClick={() => {
-                setSearchOpen(false)
-                setSearchQuery('')
-                setHighlightedMsgId(null)
-              }}
-              aria-label="Close search"
-            >
-              <CloseIcon />
-            </button>
-          </div>
+      <div className="chat-workspace">
+        <div className="chat-main">
+          {searchOpen && (
+            <div className="chat-search-panel">
+              <div className="chat-search-bar">
+                <span className="chat-search-icon">
+                  <SearchIcon />
+                </span>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search"
+                  aria-label="Search messages"
+                />
+                {searchQuery && (
+                  <span className="chat-search-count">
+                    {searchResults.length} {searchResults.length === 1 ? 'match' : 'matches'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="chat-search-close"
+                  onClick={() => {
+                    setSearchOpen(false)
+                    setSearchQuery('')
+                    setHighlightedMsgId(null)
+                  }}
+                  aria-label="Close search"
+                >
+                  <CloseIcon />
+                </button>
+              </div>
 
-          {searchQuery.trim() && (
-            <div className="chat-search-results">
-              {searchResults.length === 0 ? (
-                <div className="chat-search-empty">No matching messages found.</div>
-              ) : (
-                searchResults.map(({ msg, body }) => (
-                  <button
-                    key={msg.id}
-                    type="button"
-                    className="chat-search-result-item"
-                    onClick={() => jumpToMessage(msg.id)}
-                  >
-                    <div className="chat-search-result-head">
-                      <strong>{msg.sender_name || 'Member'}</strong>
-                      <span>
-                        {formatChatDateLabel(msg.created_at)} ·{' '}
-                        {new Date(msg.created_at).toLocaleTimeString([], {
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                    <div className="chat-search-result-body">{body}</div>
-                  </button>
-                ))
+              {searchQuery.trim() && (
+                <div className="chat-search-results">
+                  {searchResults.length === 0 ? (
+                    <div className="chat-search-empty">No matching messages found.</div>
+                  ) : (
+                    searchResults.map(({ msg, body }) => (
+                      <button
+                        key={msg.id}
+                        type="button"
+                        className="chat-search-result-item"
+                        onClick={() => jumpToMessage(msg.id)}
+                      >
+                        <div className="chat-search-result-head">
+                          <strong>{msg.sender_name || 'Member'}</strong>
+                          <span>
+                            {formatChatDateLabel(msg.created_at)} ·{' '}
+                            {new Date(msg.created_at).toLocaleTimeString([], {
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <div className="chat-search-result-body">{body}</div>
+                      </button>
+                    ))
+                  )}
+                </div>
               )}
             </div>
           )}
-        </div>
-      )}
 
-      <div className="chat-messages">
-        {loading && messages.length === 0 ? (
-          <div className="empty-state" style={{ margin: 'auto' }}>
-            Loading messages...
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="empty-state" style={{ margin: 'auto' }}>
-            No messages in #{activeChatroom.name} yet. Start the conversation below!
-          </div>
-        ) : (
-          messages.map((msg) => {
-            const isMine = msg.sender_id === profile?.id || msg.sender_name === profile?.full_name
-            const timeStr = new Date(msg.created_at).toLocaleTimeString([], {
-              hour: 'numeric',
-              minute: '2-digit',
-            })
-            const dateKey = getLocalDateKey(msg.created_at)
-            const showDateDivider = dateKey !== lastDateKey
-            lastDateKey = dateKey
-            const sticker = parseGiphyMedia(msg.content)
-            const isSearchMatch = searchQuery.trim() && matchedIdSet.has(msg.id)
-            const isPulsing = highlightedMsgId === msg.id
-            const isWheelAnnouncement = String(msg.content || '').startsWith('🎡 Spin the Wheel:')
-            const senderColor = colorFor(msg.sender_id, msg.sender_name)
+          <div className="chat-messages">
+            {loading && messages.length === 0 ? (
+              <div className="empty-state" style={{ margin: 'auto' }}>
+                Loading messages...
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="empty-state" style={{ margin: 'auto' }}>
+                No messages in #{activeChatroom.name} yet. Start the conversation below!
+              </div>
+            ) : (
+              messages.map((msg) => {
+                const isMine = msg.sender_id === profile?.id || msg.sender_name === profile?.full_name
+                const timeStr = new Date(msg.created_at).toLocaleTimeString([], {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })
+                const dateKey = getLocalDateKey(msg.created_at)
+                const showDateDivider = dateKey !== lastDateKey
+                lastDateKey = dateKey
+                const sticker = parseGiphyMedia(msg.content)
+                const isSearchMatch = searchQuery.trim() && matchedIdSet.has(msg.id)
+                const isPulsing = highlightedMsgId === msg.id
+                const isWheelAnnouncement = String(msg.content || '').startsWith('🎡 Spin the Wheel:')
+                const senderColor = colorFor(msg.sender_id, msg.sender_name)
 
-            return (
-              <div key={msg.id} className="chat-message-group">
-                {showDateDivider && (
-                  <div className="chat-date-divider" role="separator">
-                    <span>{formatChatDateLabel(msg.created_at)}</span>
-                  </div>
-                )}
-
-                {isWheelAnnouncement ? (
-                  <div
-                    ref={(el) => {
-                      if (el) messageRefs.current[msg.id] = el
-                    }}
-                    className={`chat-center-announcement ${isSearchMatch ? 'search-match' : ''
-                      } ${isPulsing ? 'search-focus' : ''}`}
-                  >
-                    <span>{msg.content}</span>
-                  </div>
-                ) : (
-                  <div
-                    ref={(el) => {
-                      if (el) messageRefs.current[msg.id] = el
-                    }}
-                    className={`chat-bubble-row ${isMine ? 'mine' : ''} ${isSearchMatch ? 'search-match' : ''
-                      } ${isPulsing ? 'search-focus' : ''}`}
-                  >
-                    <div
-                      className="chat-avatar"
-                      style={
-                        isMine
-                          ? undefined
-                          : { background: senderColor.bg, color: senderColor.fg, borderColor: senderColor.border }
-                      }
-                    >
-                      {msg.sender_initials || 'TM'}
-                    </div>
-                    <div>
-                      <div className="chat-meta">
-                        <strong style={isMine ? undefined : { color: senderColor.fg }}>{isMine ? 'You' : msg.sender_name}</strong>
-                        <span>{timeStr}</span>
+                return (
+                  <div key={msg.id} className="chat-message-group">
+                    {showDateDivider && (
+                      <div className="chat-date-divider" role="separator">
+                        <span>{formatChatDateLabel(msg.created_at)}</span>
                       </div>
-                      {sticker ? (
-                        sticker.type === 'giphy' ? (
-                          <div className="chat-giphy-sticker">
-                            <img
-                              src={sticker.url}
-                              alt={sticker.title || 'GIF'}
-                              loading="lazy"
-                            />
-                          </div>
-                        ) : (
-                          <div
-                            className="chat-sticker-card"
-                            style={{
-                              background: sticker.bg,
-                              borderColor: sticker.border,
-                              color: sticker.color,
-                            }}
-                          >
-                            <span className="chat-sticker-emoji">{sticker.emoji}</span>
-                            <span className="chat-sticker-label">{sticker.label}</span>
-                          </div>
-                        )
-                      ) : (
+                    )}
+
+                    {isWheelAnnouncement ? (
+                      <div
+                        ref={(el) => {
+                          if (el) messageRefs.current[msg.id] = el
+                        }}
+                        className={`chat-center-announcement ${isSearchMatch ? 'search-match' : ''
+                          } ${isPulsing ? 'search-focus' : ''}`}
+                      >
+                        <span>{msg.content}</span>
+                      </div>
+                    ) : (
+                      <div
+                        ref={(el) => {
+                          if (el) messageRefs.current[msg.id] = el
+                        }}
+                        className={`chat-bubble-row ${isMine ? 'mine' : ''} ${isSearchMatch ? 'search-match' : ''
+                          } ${isPulsing ? 'search-focus' : ''}`}
+                      >
                         <div
-                          className="chat-bubble"
+                          className="chat-avatar"
                           style={
                             isMine
                               ? undefined
-                              : {
-                                background: senderColor.bg,
-                                borderLeft: `3px solid ${senderColor.fg}`,
-                              }
+                              : { background: senderColor.bg, color: senderColor.fg, borderColor: senderColor.border }
                           }
                         >
-                          {renderMessageText(msg.content)}
+                          {msg.sender_initials || 'TM'}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )
-          })
-        )}
-        {typingLabel && (
-          <div className="chat-typing" role="status" aria-live="polite">
-            <div className="chat-typing-bubble" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </div>
-            <em>{typingLabel}</em>
-          </div>
-        )}
-        <div ref={bottomRef} />
-      </div>
-
-      <form className="chat-composer" onSubmit={sendMessage}>
-        {mentionCandidates.length > 0 && (
-          <div className="chat-mention-popover" role="listbox" aria-label="Mention a member">
-            {mentionCandidates.map((m, i) => {
-              const isBroadcast = m.id === '__everyone__'
-              const color = isBroadcast
-                ? { fg: '#0f766e', bg: '#f0fdfa', border: '#99f6e4' }
-                : colorFor(m.user_id, m.id, m.name)
-              return (
-                <button
-                  key={m.id || m.user_id || m.name}
-                  type="button"
-                  role="option"
-                  aria-selected={i === mentionIndex}
-                  className={`chat-mention-option ${i === mentionIndex ? 'active' : ''}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault()
-                    selectMention(m)
-                  }}
-                  onMouseEnter={() => setMentionIndex(i)}
-                >
-                  <span
-                    className="chat-mention-avatar"
-                    style={{ background: color.bg, color: color.fg, borderColor: color.border }}
-                  >
-                    {m.initials || m.name?.slice(0, 2).toUpperCase() || 'M'}
-                  </span>
-                  <span className="chat-mention-name" style={{ color: color.fg }}>
-                    {m.name}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        )}
-        <input
-          ref={inputRef}
-          placeholder={`Message #${activeChatroom.name}... (type @ to mention)`}
-          value={draft}
-          onChange={handleDraftChange}
-          onKeyDown={handleComposerKeyDown}
-          onKeyUp={handleComposerKeyUp}
-          onClick={(e) => updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length)}
-          onBlur={() => setMention(null)}
-          autoComplete="off"
-        />
-
-        <div className="chat-picker-wrap" ref={pickerRef}>
-          <button
-            type="button"
-            className={`chat-icon-btn chat-picker-trigger ${pickerOpen ? 'active' : ''}`}
-            onClick={() => setPickerOpen((prev) => !prev)}
-            title="GIFs & Emojis"
-            aria-label="GIFs and emojis"
-            aria-expanded={pickerOpen}
-          >
-            <SmileIcon />
-          </button>
-
-          {pickerOpen && (
-            <div className="chat-picker-popover" role="dialog" aria-label="GIFs and emojis">
-              <div className="chat-picker-tabs">
-                <button
-                  type="button"
-                  className={`chat-picker-tab ${pickerTab === 'emojis' ? 'active' : ''}`}
-                  onClick={() => setPickerTab('emojis')}
-                >
-                  Emojis
-                </button>
-                <button
-                  type="button"
-                  className={`chat-picker-tab ${pickerTab === 'gifs' ? 'active' : ''}`}
-                  onClick={() => setPickerTab('gifs')}
-                >
-                  GIF
-                </button>
-              </div>
-
-              {pickerTab === 'emojis' ? (
-                <div className="chat-emoji-grid">
-                  {CHAT_EMOJIS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      className="chat-emoji-btn"
-                      onClick={() => insertEmoji(emoji)}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="chat-giphy-picker">
-                  <div className="chat-giphy-search">
-                    <input
-                      type="text"
-                      value={gifQuery}
-                      onChange={(e) => setGifQuery(e.target.value)}
-                      placeholder="Search GIPHY GIFs..."
-                      aria-label="Search GIPHY GIFs"
-                    />
-                    {gifQuery && (
-                      <button
-                        type="button"
-                        className="chat-giphy-clear"
-                        onClick={() => setGifQuery('')}
-                        aria-label="Clear GIF search"
-                      >
-                        ×
-                      </button>
+                        <div>
+                          <div className="chat-meta">
+                            <strong style={isMine ? undefined : { color: senderColor.fg }}>
+                              {isMine ? 'You' : msg.sender_name}
+                            </strong>
+                            <span>{timeStr}</span>
+                          </div>
+                          {sticker ? (
+                            sticker.type === 'giphy' ? (
+                              <div className="chat-giphy-sticker">
+                                <img
+                                  src={sticker.url}
+                                  alt={sticker.title || 'GIF'}
+                                  loading="lazy"
+                                />
+                              </div>
+                            ) : (
+                              <div
+                                className="chat-sticker-card"
+                                style={{
+                                  background: sticker.bg,
+                                  borderColor: sticker.border,
+                                  color: sticker.color,
+                                }}
+                              >
+                                <span className="chat-sticker-emoji">{sticker.emoji}</span>
+                                <span className="chat-sticker-label">{sticker.label}</span>
+                              </div>
+                            )
+                          ) : (
+                            <div
+                              className="chat-bubble"
+                              style={
+                                isMine
+                                  ? undefined
+                                  : {
+                                    background: senderColor.bg,
+                                    borderLeft: `3px solid ${senderColor.fg}`,
+                                  }
+                              }
+                            >
+                              {renderMessageText(msg.content)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
+                )
+              })
+            )}
+            {typingLabel && (
+              <div className="chat-typing" role="status" aria-live="polite">
+                <div className="chat-typing-bubble" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <em>{typingLabel}</em>
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
 
-                  {gifsLoading ? (
-                    <div className="chat-giphy-status">Loading GIFs...</div>
-                  ) : gifsError ? (
-                    <>
-                      <div className="chat-giphy-status error">{gifsError}</div>
-                      <div className="chat-sticker-grid">
-                        {CHAT_STICKERS.map((sticker) => (
-                          <button
-                            key={sticker.id}
-                            type="button"
-                            className="chat-sticker-option"
-                            style={{
-                              background: sticker.bg,
-                              borderColor: sticker.border,
-                              color: sticker.color,
-                            }}
-                            disabled={sending}
-                            onClick={() => sendGif(sticker)}
-                          >
-                            <span className="chat-sticker-option-emoji">{sticker.emoji}</span>
-                            <span>{sticker.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  ) : giphyGifs.length === 0 ? (
-                    <div className="chat-giphy-status">No GIFs found.</div>
-                  ) : (
-                    <div className="chat-giphy-grid">
-                      {giphyGifs.map((gif) => (
+          <form className="chat-composer" onSubmit={sendMessage}>
+            {mentionCandidates.length > 0 && (
+              <div className="chat-mention-popover" role="listbox" aria-label="Mention a member">
+                {mentionCandidates.map((m, i) => {
+                  const isBroadcast = m.id === '__everyone__'
+                  const color = isBroadcast
+                    ? { fg: '#0f766e', bg: '#f0fdfa', border: '#99f6e4' }
+                    : colorFor(m.user_id, m.id, m.name)
+                  return (
+                    <button
+                      key={m.id || m.user_id || m.name}
+                      type="button"
+                      role="option"
+                      aria-selected={i === mentionIndex}
+                      className={`chat-mention-option ${i === mentionIndex ? 'active' : ''}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        selectMention(m)
+                      }}
+                      onMouseEnter={() => setMentionIndex(i)}
+                    >
+                      <span
+                        className="chat-mention-avatar"
+                        style={{ background: color.bg, color: color.fg, borderColor: color.border }}
+                      >
+                        {m.initials || m.name?.slice(0, 2).toUpperCase() || 'M'}
+                      </span>
+                      <span className="chat-mention-name" style={{ color: color.fg }}>
+                        {m.name}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            <input
+              ref={inputRef}
+              placeholder={`Message #${activeChatroom.name}... (type @ to mention)`}
+              value={draft}
+              onChange={handleDraftChange}
+              onKeyDown={handleComposerKeyDown}
+              onKeyUp={handleComposerKeyUp}
+              onClick={(e) => updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+              onBlur={() => setMention(null)}
+              autoComplete="off"
+            />
+
+            <div className="chat-picker-wrap" ref={pickerRef}>
+              <button
+                type="button"
+                className={`chat-icon-btn chat-picker-trigger ${pickerOpen ? 'active' : ''}`}
+                onClick={() => setPickerOpen((prev) => !prev)}
+                title="GIFs & Emojis"
+                aria-label="GIFs and emojis"
+                aria-expanded={pickerOpen}
+              >
+                <SmileIcon />
+              </button>
+
+              {pickerOpen && (
+                <div className="chat-picker-popover" role="dialog" aria-label="GIFs and emojis">
+                  <div className="chat-picker-tabs">
+                    <button
+                      type="button"
+                      className={`chat-picker-tab ${pickerTab === 'emojis' ? 'active' : ''}`}
+                      onClick={() => setPickerTab('emojis')}
+                    >
+                      Emojis
+                    </button>
+                    <button
+                      type="button"
+                      className={`chat-picker-tab ${pickerTab === 'gifs' ? 'active' : ''}`}
+                      onClick={() => setPickerTab('gifs')}
+                    >
+                      GIF
+                    </button>
+                  </div>
+
+                  {pickerTab === 'emojis' ? (
+                    <div className="chat-emoji-grid">
+                      {CHAT_EMOJIS.map((emoji) => (
                         <button
-                          key={gif.id}
+                          key={emoji}
                           type="button"
-                          className="chat-giphy-item"
-                          disabled={sending}
-                          onClick={() => sendGif(gif)}
-                          title={gif.title}
+                          className="chat-emoji-btn"
+                          onClick={() => insertEmoji(emoji)}
                         >
-                          <img
-                            src={gif.previewUrl}
-                            alt={gif.title}
-                            loading="lazy"
-                          />
+                          {emoji}
                         </button>
                       ))}
                     </div>
-                  )}
+                  ) : (
+                    <div className="chat-giphy-picker">
+                      <div className="chat-giphy-search">
+                        <input
+                          type="text"
+                          value={gifQuery}
+                          onChange={(e) => setGifQuery(e.target.value)}
+                          placeholder="Search GIPHY GIFs..."
+                          aria-label="Search GIPHY GIFs"
+                        />
+                        {gifQuery && (
+                          <button
+                            type="button"
+                            className="chat-giphy-clear"
+                            onClick={() => setGifQuery('')}
+                            aria-label="Clear GIF search"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
 
-                  <div className="chat-giphy-attribution">Powered by GIPHY</div>
+                      {gifsLoading ? (
+                        <div className="chat-giphy-status">Loading GIFs...</div>
+                      ) : gifsError ? (
+                        <>
+                          <div className="chat-giphy-status error">{gifsError}</div>
+                          <div className="chat-sticker-grid">
+                            {CHAT_STICKERS.map((sticker) => (
+                              <button
+                                key={sticker.id}
+                                type="button"
+                                className="chat-sticker-option"
+                                style={{
+                                  background: sticker.bg,
+                                  borderColor: sticker.border,
+                                  color: sticker.color,
+                                }}
+                                disabled={sending}
+                                onClick={() => sendGif(sticker)}
+                              >
+                                <span className="chat-sticker-option-emoji">{sticker.emoji}</span>
+                                <span>{sticker.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : giphyGifs.length === 0 ? (
+                        <div className="chat-giphy-status">No GIFs found.</div>
+                      ) : (
+                        <div className="chat-giphy-grid">
+                          {giphyGifs.map((gif) => (
+                            <button
+                              key={gif.id}
+                              type="button"
+                              className="chat-giphy-item"
+                              disabled={sending}
+                              onClick={() => sendGif(gif)}
+                              title={gif.title}
+                            >
+                              <img
+                                src={gif.previewUrl}
+                                alt={gif.title}
+                                loading="lazy"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="chat-giphy-attribution">Powered by GIPHY</div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
+
+            <button type="submit" className="primary-button" disabled={sending || !draft.trim()}>
+              {sending ? 'Sending...' : 'Send'}
+            </button>
+          </form>
         </div>
 
-        <button type="submit" className="primary-button" disabled={sending || !draft.trim()}>
-          {sending ? 'Sending...' : 'Send'}
-        </button>
-      </form>
+        {resourcesOpen && (
+          <aside className="chat-resources-sidebar" aria-label="Shared files and links">
+            <div className="chat-res-sidebar-head">
+              <div>
+                <div className="eyebrow" style={{ marginBottom: 2 }}>
+                  Shared Space
+                </div>
+                <h3>Files &amp; Links</h3>
+              </div>
+              <button
+                type="button"
+                className="chat-icon-btn"
+                onClick={() => setResourcesOpen(false)}
+                aria-label="Close files and links sidebar"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+
+            <div className="chat-res-top-actions">
+              <input
+                ref={fileUploadInputRef}
+                type="file"
+                style={{ display: 'none' }}
+                onChange={handleFileSelected}
+              />
+              <button
+                type="button"
+                className="primary-button chat-res-action-btn"
+                disabled={uploadingFile}
+                onClick={() => fileUploadInputRef.current?.click()}
+              >
+                <span className="meta-icon">
+                  <UploadIcon />
+                </span>
+                <span>{uploadingFile ? 'Uploading...' : 'Upload File'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`secondary-button chat-res-action-btn ${linkFormOpen ? 'active' : ''}`}
+                onClick={() => {
+                  setLinkFormOpen((prev) => !prev)
+                  setResourceError('')
+                }}
+              >
+                <span className="meta-icon">
+                  <LinkIcon />
+                </span>
+                <span>Upload Link</span>
+              </button>
+            </div>
+
+            {linkFormOpen && (
+              <form className="chat-res-link-form" onSubmit={handleCreateLink}>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={linkUrl}
+                  onChange={(e) => {
+                    setLinkUrl(e.target.value)
+                    setResourceError('')
+                  }}
+                  placeholder="Paste URL (e.g. https://docs.google.com/...)"
+                  aria-label="Link URL"
+                />
+                <input
+                  type="text"
+                  value={linkTitle}
+                  onChange={(e) => setLinkTitle(e.target.value)}
+                  placeholder="Title (optional)"
+                  aria-label="Link title"
+                />
+                <div className="chat-res-link-form-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={savingLink}
+                    onClick={() => {
+                      setLinkFormOpen(false)
+                      setLinkTitle('')
+                      setLinkUrl('')
+                      setResourceError('')
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={savingLink || !linkUrl.trim()}
+                  >
+                    {savingLink ? 'Saving...' : 'Save Link'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {resourceError && (
+              <div className="error-banner" style={{ margin: '0 14px 10px' }}>
+                {resourceError}
+              </div>
+            )}
+
+            <div className="chat-res-windows">
+              {/* Window 1: Uploaded Files */}
+              <section className="chat-res-window" aria-label="Uploaded files">
+                <div className="chat-res-window-head">
+                  <span className="chat-res-window-title">
+                    <span className="meta-icon">
+                      <FileIcon />
+                    </span>
+                    Files
+                  </span>
+                  <span className="tab-count">{fileResources.length}</span>
+                </div>
+
+                <div className="chat-res-window-body">
+                  {resourcesLoading && resources.length === 0 ? (
+                    <div className="chat-res-empty">Loading files...</div>
+                  ) : fileResources.length === 0 ? (
+                    <div className="chat-res-empty">No files uploaded yet.</div>
+                  ) : (
+                    fileResources.map((item) => {
+                      const sizeLabel = formatFileSize(item.file_size)
+                      return (
+                        <div className="chat-res-item" key={item.id}>
+                          <div className="chat-res-item-main">
+                            <button
+                              type="button"
+                              className="chat-res-item-name"
+                              onClick={() => setPreviewResource(item)}
+                              title={`View ${item.file_name || item.title}`}
+                            >
+                              {item.file_name || item.title}
+                            </button>
+                            <div className="chat-res-item-meta">
+                              {sizeLabel ? `${sizeLabel} · ` : ''}
+                              {item.uploaded_by_name || 'Member'}
+                            </div>
+                          </div>
+
+                          <div className="chat-res-item-actions">
+                            <button
+                              type="button"
+                              className="chat-res-icon-btn"
+                              onClick={() => setPreviewResource(item)}
+                              title="View file"
+                              aria-label={`View ${item.file_name || item.title}`}
+                            >
+                              <EyeIcon />
+                            </button>
+                            <a
+                              href={item.url}
+                              download={item.file_name || item.title}
+                              className="chat-res-icon-btn"
+                              title="Download file"
+                              aria-label={`Download ${item.file_name || item.title}`}
+                            >
+                              <DownloadIcon />
+                            </a>
+                            <button
+                              type="button"
+                              className="chat-res-icon-btn danger"
+                              onClick={() => setDeleteResourceTarget(item)}
+                              title="Delete file"
+                              aria-label={`Delete ${item.file_name || item.title}`}
+                            >
+                              <TrashIcon />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </section>
+
+              {/* Window 2: Uploaded Links */}
+              <section className="chat-res-window" aria-label="Uploaded links">
+                <div className="chat-res-window-head">
+                  <span className="chat-res-window-title">
+                    <span className="meta-icon">
+                      <LinkIcon />
+                    </span>
+                    Links
+                  </span>
+                  <span className="tab-count">{linkResources.length}</span>
+                </div>
+
+                <div className="chat-res-window-body">
+                  {resourcesLoading && resources.length === 0 ? (
+                    <div className="chat-res-empty">Loading links...</div>
+                  ) : linkResources.length === 0 ? (
+                    <div className="chat-res-empty">No links uploaded yet.</div>
+                  ) : (
+                    linkResources.map((item) => (
+                      <div className="chat-res-item" key={item.id}>
+                        <div className="chat-res-item-main">
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="chat-res-item-link"
+                            title={item.url}
+                          >
+                            {item.title}
+                          </a>
+                          <div className="chat-res-item-meta" title={item.url}>
+                            {item.url.replace(/^https?:\/\//i, '')}
+                          </div>
+                        </div>
+
+                        <div className="chat-res-item-actions">
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="chat-res-icon-btn"
+                            title="Open link"
+                            aria-label={`Open ${item.title}`}
+                          >
+                            <ExternalLinkIcon />
+                          </a>
+                          <button
+                            type="button"
+                            className="chat-res-icon-btn danger"
+                            onClick={() => setDeleteResourceTarget(item)}
+                            title="Delete link"
+                            aria-label={`Delete ${item.title}`}
+                          >
+                            <TrashIcon />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* File Preview Modal */}
+      {previewResource && (
+        <div className="modal-backdrop" onMouseDown={() => setPreviewResource(null)}>
+          <div
+            className="modal modal-preview"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-file-preview-title"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="close-button"
+              onClick={() => setPreviewResource(null)}
+              aria-label="Close"
+            >
+              <CloseIcon />
+            </button>
+
+            <div className="file-preview-head">
+              <span className="modal-icon teal" style={{ marginBottom: 0 }}>
+                <FolderIcon />
+              </span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="eyebrow" style={{ marginBottom: 4 }}>
+                  #{activeChatroom.name} · Shared File
+                </div>
+                <h2 id="chat-file-preview-title" className="file-preview-filename">
+                  {previewResource.file_name || previewResource.title}
+                </h2>
+                <p style={{ fontSize: 11, color: '#7c8987', marginTop: 2 }}>
+                  {previewResource.file_size > 0
+                    ? `${formatFileSize(previewResource.file_size)} · `
+                    : ''}
+                  Uploaded by {previewResource.uploaded_by_name || 'Member'}
+                </p>
+              </div>
+            </div>
+
+            <div className="file-preview-body">
+              {isPreviewImage ? (
+                <img
+                  src={previewResource.url}
+                  alt={previewResource.file_name || previewResource.title}
+                  className="file-preview-image"
+                />
+              ) : isPreviewPdf || isPreviewText ? (
+                <iframe
+                  src={previewResource.url}
+                  title={previewResource.file_name || previewResource.title}
+                  className="file-preview-frame"
+                />
+              ) : (
+                <div className="file-preview-fallback">
+                  <p>
+                    Inline preview is not available in the browser for{' '}
+                    <strong>{previewExt || 'this file format'}</strong>.
+                  </p>
+                  <a
+                    href={previewResource.url}
+                    download={previewResource.file_name || previewResource.title}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="primary-button"
+                  >
+                    Download / Open file
+                  </a>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions">
+              <a
+                href={previewResource.url}
+                download={previewResource.file_name || previewResource.title}
+                target="_blank"
+                rel="noreferrer"
+                className="secondary-button"
+              >
+                Download
+              </a>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => setPreviewResource(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete File / Link Confirmation Modal */}
+      {deleteResourceTarget && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={() => !deletingResource && setDeleteResourceTarget(null)}
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-resource-title"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="close-button"
+              onClick={() => !deletingResource && setDeleteResourceTarget(null)}
+              aria-label="Close"
+            >
+              <CloseIcon />
+            </button>
+            <span className="modal-icon">
+              <TrashIcon />
+            </span>
+            <h2 id="delete-resource-title">
+              Delete {deleteResourceTarget.type === 'link' ? 'link' : 'file'}?
+            </h2>
+            <p>
+              Are you sure you want to remove{' '}
+              <strong>{deleteResourceTarget.file_name || deleteResourceTarget.title}</strong> from #
+              {activeChatroom.name}?
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={deletingResource}
+                onClick={() => setDeleteResourceTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                disabled={deletingResource}
+                onClick={handleConfirmDeleteResource}
+              >
+                {deletingResource ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Members modal */}
       {isMembersOpen && (

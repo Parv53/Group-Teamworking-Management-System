@@ -1,6 +1,21 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { supabase } from '../config/supabase.js'
 import { newId, readDb, writeDb } from '../config/localStore.js'
 import { getMembership, httpError } from './access.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const UPLOADS_DIR = path.resolve(__dirname, '../../uploads')
+
+function removeUploadedFileByUrl(fileUrl) {
+  if (!fileUrl || !fileUrl.startsWith('/api/uploads/')) return
+  const filename = path.basename(fileUrl)
+  const fullPath = path.join(UPLOADS_DIR, filename)
+  if (fs.existsSync(fullPath)) {
+    fs.unlinkSync(fullPath)
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Chatroom access rules
@@ -47,6 +62,13 @@ export function buildDeniedMessage(submodule, me, tags) {
 
 // Throws 403 when the caller may not use this chatroom. Returns the room + membership.
 export async function assertChatroomAccess(user, submoduleId) {
+  if (!supabase) {
+    const db = readDb()
+    const submodule = db.submodules.find((s) => s.id === submoduleId)
+    if (!submodule) throw httpError(404, 'Chatroom not found')
+    return { submodule, ctx: null }
+  }
+
   const { data: submodule, error } = await supabase
     .from('submodules')
     .select('*')
@@ -598,7 +620,6 @@ export async function getUnreadCounts(user, assignmentId) {
       }
     }
   } catch (err) {
-    // e.g. the chatroom_reads table has not been created yet: never break the chat because of it.
     console.error('Unread tracking unavailable:', err.message)
   }
   return { counts, mentions }
@@ -654,7 +675,7 @@ export async function markChatroomRead(user, submoduleId) {
 
 // ---------- "Typing..." indicator (short-lived, kept in memory) ----------
 const TYPING_TTL_MS = 4500
-const typingByChatroom = new Map() // submoduleId -> Map(userId -> { name, at })
+const typingByChatroom = new Map()
 
 function displayName(user) {
   return user.user_metadata?.full_name || user.email?.split('@')[0] || 'Student'
@@ -683,4 +704,202 @@ export function getTypingNames(user, submoduleId) {
   }
   if (room.size === 0) typingByChatroom.delete(submoduleId)
   return names
+}
+
+// ---------- Shared Files & Links Sidebar ----------
+function normalizeExternalUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) throw httpError(400, 'Please enter a URL.')
+  const withProtocol = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed) ? trimmed : `https://${trimmed}`
+  let parsed
+  try {
+    parsed = new URL(withProtocol)
+  } catch {
+    throw httpError(400, 'Please enter a valid link URL.')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw httpError(400, 'Only http:// and https:// links are allowed.')
+  }
+  return parsed
+}
+
+export async function listResources(submoduleId) {
+  if (!supabase) {
+    const db = readDb()
+    db.submodule_resources = db.submodule_resources || []
+    return db.submodule_resources
+      .filter((r) => r.submodule_id === submoduleId)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+  }
+
+  const { data, error } = await supabase
+    .from('submodule_resources')
+    .select('*')
+    .eq('submodule_id', submoduleId)
+    .order('created_at', { ascending: false })
+  if (error) throw error
+  return data || []
+}
+
+export async function uploadResourceFile(user, submoduleId, file) {
+  if (!file) throw httpError(400, 'Please choose a file to upload.')
+
+  const fileUrl = `/api/uploads/${file.filename}`
+  const uploaderName = displayName(user)
+
+  if (!supabase) {
+    const db = readDb()
+    const submodule = db.submodules.find((s) => s.id === submoduleId)
+    if (!submodule) {
+      removeUploadedFileByUrl(fileUrl)
+      throw httpError(404, 'Chatroom not found')
+    }
+    db.submodule_resources = db.submodule_resources || []
+    const entry = {
+      id: newId('res'),
+      submodule_id: submoduleId,
+      assignment_id: submodule.assignment_id,
+      type: 'file',
+      title: file.originalname,
+      url: fileUrl,
+      file_name: file.originalname,
+      mime_type: file.mimetype || 'application/octet-stream',
+      file_size: file.size || 0,
+      uploaded_by: user.id,
+      uploaded_by_name: uploaderName,
+      created_at: new Date().toISOString(),
+    }
+    db.submodule_resources.push(entry)
+    writeDb(db)
+    return entry
+  }
+
+  const { data: submodule, error: subErr } = await supabase
+    .from('submodules')
+    .select('id, assignment_id')
+    .eq('id', submoduleId)
+    .maybeSingle()
+  if (subErr || !submodule) {
+    removeUploadedFileByUrl(fileUrl)
+    throw httpError(404, 'Chatroom not found')
+  }
+
+  const { data, error } = await supabase
+    .from('submodule_resources')
+    .insert({
+      submodule_id: submoduleId,
+      assignment_id: submodule.assignment_id,
+      type: 'file',
+      title: file.originalname,
+      url: fileUrl,
+      file_name: file.originalname,
+      mime_type: file.mimetype || 'application/octet-stream',
+      file_size: file.size || 0,
+      uploaded_by: user.id,
+      uploaded_by_name: uploaderName,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    removeUploadedFileByUrl(fileUrl)
+    throw error
+  }
+  return data
+}
+
+export async function createResourceLink(user, submoduleId, { title, url }) {
+  const parsedUrl = normalizeExternalUrl(url)
+  const cleanTitle =
+    String(title || '').trim() ||
+    `${parsedUrl.hostname.replace(/^www\./, '')}${parsedUrl.pathname !== '/' ? parsedUrl.pathname : ''}`
+  const uploaderName = displayName(user)
+
+  if (!supabase) {
+    const db = readDb()
+    const submodule = db.submodules.find((s) => s.id === submoduleId)
+    if (!submodule) throw httpError(404, 'Chatroom not found')
+    db.submodule_resources = db.submodule_resources || []
+    const entry = {
+      id: newId('res'),
+      submodule_id: submoduleId,
+      assignment_id: submodule.assignment_id,
+      type: 'link',
+      title: cleanTitle,
+      url: parsedUrl.toString(),
+      file_name: null,
+      mime_type: null,
+      file_size: null,
+      uploaded_by: user.id,
+      uploaded_by_name: uploaderName,
+      created_at: new Date().toISOString(),
+    }
+    db.submodule_resources.push(entry)
+    writeDb(db)
+    return entry
+  }
+
+  const { data: submodule, error: subErr } = await supabase
+    .from('submodules')
+    .select('id, assignment_id')
+    .eq('id', submoduleId)
+    .maybeSingle()
+  if (subErr || !submodule) throw httpError(404, 'Chatroom not found')
+
+  const { data, error } = await supabase
+    .from('submodule_resources')
+    .insert({
+      submodule_id: submoduleId,
+      assignment_id: submodule.assignment_id,
+      type: 'link',
+      title: cleanTitle,
+      url: parsedUrl.toString(),
+      file_name: null,
+      mime_type: null,
+      file_size: null,
+      uploaded_by: user.id,
+      uploaded_by_name: uploaderName,
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+export async function deleteResource(submoduleId, resourceId) {
+  if (!supabase) {
+    const db = readDb()
+    db.submodule_resources = db.submodule_resources || []
+    const idx = db.submodule_resources.findIndex(
+      (r) => r.id === resourceId && r.submodule_id === submoduleId,
+    )
+    if (idx === -1) throw httpError(404, 'Item not found')
+    const [removed] = db.submodule_resources.splice(idx, 1)
+    if (removed?.type === 'file') removeUploadedFileByUrl(removed.url)
+    writeDb(db)
+    return { ok: true }
+  }
+
+  const { data: current, error: fetchError } = await supabase
+    .from('submodule_resources')
+    .select('id, type, url')
+    .eq('id', resourceId)
+    .eq('submodule_id', submoduleId)
+    .maybeSingle()
+
+  if (fetchError || !current) throw httpError(404, 'Item not found')
+
+  if (current.type === 'file') {
+    removeUploadedFileByUrl(current.url)
+  }
+
+  const { error } = await supabase
+    .from('submodule_resources')
+    .delete()
+    .eq('id', resourceId)
+    .eq('submodule_id', submoduleId)
+
+  if (error) throw error
+  return { ok: true }
 }

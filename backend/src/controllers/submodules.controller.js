@@ -3,7 +3,6 @@ import { getMembership } from '../services/access.js'
 
 export async function list(req, res, next) {
   try {
-    // Must belong to the assignment before anything is listed (or auto-created).
     await getMembership(req.user, req.params.assignmentId)
     const submodules = await service.listByAssignment(req.params.assignmentId, req.user)
     res.json({ submodules })
@@ -85,6 +84,46 @@ export async function setTyping(req, res, next) {
     await service.assertChatroomAccess(req.user, req.params.submoduleId)
     service.markTyping(req.user, req.params.submoduleId)
     res.json({ ok: true })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function listResources(req, res, next) {
+  try {
+    await service.assertChatroomAccess(req.user, req.params.submoduleId)
+    const resources = await service.listResources(req.params.submoduleId)
+    res.json({ resources })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function uploadResourceFile(req, res, next) {
+  try {
+    await service.assertChatroomAccess(req.user, req.params.submoduleId)
+    const resource = await service.uploadResourceFile(req.user, req.params.submoduleId, req.file)
+    res.status(201).json({ resource })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function createResourceLink(req, res, next) {
+  try {
+    await service.assertChatroomAccess(req.user, req.params.submoduleId)
+    const resource = await service.createResourceLink(req.user, req.params.submoduleId, req.body)
+    res.status(201).json({ resource })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function deleteResource(req, res, next) {
+  try {
+    await service.assertChatroomAccess(req.user, req.params.submoduleId)
+    const result = await service.deleteResource(req.params.submoduleId, req.params.resourceId)
+    res.json(result)
   } catch (err) {
     next(err)
   }
